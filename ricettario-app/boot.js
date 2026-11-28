@@ -1,0 +1,270 @@
+/* Ricettario e Dispensa — standalone app bootstrap.
+   Signs the person in with Firebase, then exposes window.claude.use(name) with free adapters
+   (Firestore for data, Gemini for optional AI, Web Speech for voice, files for downloads) and loads app.js. */
+import { firebaseConfig } from './config.js';
+
+const VERSION = '1.0.0';
+const FB = 'https://www.gstatic.com/firebasejs/13.2.0/';
+const $ = s => document.querySelector(s);
+const LS = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k, v){ try { v==null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch(e){} } };
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone===true;
+
+/* ---------- service worker (offline + installable) ---------- */
+let swReg = null;
+if ('serviceWorker' in navigator && location.protocol!=='file:'){
+  navigator.serviceWorker.register('sw.js').then(r => { swReg = r; }).catch(()=>{});
+}
+
+/* ---------- install prompt (Android / desktop Chrome & Edge) ---------- */
+let bip = null; const bipWaiters = [];
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); bip = e; bipWaiters.splice(0).forEach(f=>f()); });
+window.addEventListener('appinstalled', () => { bip = null; });
+
+/* ---------- login screen ---------- */
+const gate = $('#gate');
+function gateView(kind, msg){
+  const box = $('#gate .g-body'); gate.hidden = false;
+  const esc = s => String(s||'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  if (kind==='loading'){ box.innerHTML = '<div class="g-spin" role="status" aria-label="Caricamento"></div>'; return; }
+  if (kind==='setup'){
+    box.innerHTML = '<p class="g-sub">Manca la configurazione di Firebase, che serve per sincronizzare i dati tra i dispositivi.</p>' +
+      '<p class="g-note">Apri il file <b>config.js</b> e incolla i dati del tuo progetto Firebase, come spiegato nella guida.</p>' +
+      '<button class="g-btn ghost" id="g-local">Prova senza sincronizzazione</button>' +
+      '<p class="g-note">In prova i dati restano solo su questo dispositivo.</p>';
+    $('#g-local').onclick = () => { LS.set('rd-mode', 'local'); location.reload(); };
+    return;
+  }
+  const showGoogle = !(isIOS && standalone());
+  box.innerHTML =
+    '<p class="g-sub">Accedi per ritrovare ricette e scorte su tutti i tuoi dispositivi.</p>' +
+    '<form id="g-form" novalidate>' +
+      '<input class="g-in" id="g-email" type="email" autocomplete="email" placeholder="Email" aria-label="Email" required>' +
+      '<input class="g-in" id="g-pass" type="password" autocomplete="current-password" placeholder="Password (almeno 6 caratteri)" aria-label="Password" required minlength="6">' +
+      (msg ? '<p class="g-err" role="alert">'+esc(msg)+'</p>' : '') +
+      '<button class="g-btn" type="submit" id="g-in">Accedi</button>' +
+      '<button class="g-btn ghost" type="button" id="g-new">Crea un account</button>' +
+    '</form>' +
+    (showGoogle ? '<div class="g-or"><span>oppure</span></div><button class="g-btn ghost" id="g-google"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M22.5 12.3c0-.8-.1-1.5-.2-2.2H12v4.2h5.9a5 5 0 0 1-2.2 3.3v2.7h3.5c2.1-1.9 3.3-4.7 3.3-8z"/><path fill="#34A853" d="M12 23c3 0 5.5-1 7.2-2.7l-3.5-2.7c-1 .7-2.2 1-3.7 1-2.8 0-5.3-1.9-6.1-4.5H2.3v2.8A11 11 0 0 0 12 23z"/><path fill="#FBBC05" d="M5.9 14.1a6.6 6.6 0 0 1 0-4.2V7.1H2.3a11 11 0 0 0 0 9.8z"/><path fill="#EA4335" d="M12 5.4c1.6 0 3 .6 4.1 1.6l3.1-3.1A11 11 0 0 0 2.3 7.1l3.6 2.8C6.7 7.3 9.2 5.4 12 5.4z"/></svg>Continua con Google</button>' : '') +
+    '<button class="g-link" id="g-reset">Password dimenticata?</button>';
+  const email = $('#g-email'), pass = $('#g-pass');
+  email.value = LS.get('rd-email') || '';
+  const busy = on => box.querySelectorAll('button').forEach(b => b.disabled = on);
+  const run = async (fn) => { busy(true); try { await fn(); } catch(e){ gateView('login', authMsg(e)); } };
+  const check = () => { if (!/^\S+@\S+\.\S+$/.test(email.value.trim())) return 'Scrivi un indirizzo email valido.'; if (pass.value.length<6) return 'La password deve avere almeno 6 caratteri.'; return ''; };
+  $('#g-form').onsubmit = e => { e.preventDefault(); const m = check(); if (m) return gateView('login', m); LS.set('rd-email', email.value.trim()); run(() => AUTH.signIn(email.value.trim(), pass.value)); };
+  $('#g-new').onclick = () => { const m = check(); if (m) return gateView('login', m); LS.set('rd-email', email.value.trim()); run(() => AUTH.signUp(email.value.trim(), pass.value)); };
+  $('#g-reset').onclick = () => { const v = email.value.trim(); if (!/^\S+@\S+\.\S+$/.test(v)) return gateView('login', 'Scrivi prima la tua email, poi tocca "Password dimenticata?".');
+    run(async () => { await AUTH.reset(v); gateView('login', 'Ti ho mandato un\'email per scegliere una nuova password (controlla anche lo spam).'); }); };
+  const g = $('#g-google'); if (g) g.onclick = () => run(() => AUTH.google());
+}
+function authMsg(e){
+  const c = String(e && e.code || '');
+  if (c.includes('invalid-credential') || c.includes('wrong-password') || c.includes('user-not-found')) return 'Email o password non corrette. Se non hai ancora un account, tocca "Crea un account".';
+  if (c.includes('email-already-in-use')) return 'Esiste già un account con questa email: tocca "Accedi".';
+  if (c.includes('weak-password')) return 'Password troppo debole: usa almeno 6 caratteri.';
+  if (c.includes('invalid-email')) return 'Indirizzo email non valido.';
+  if (c.includes('network')) return 'Nessuna connessione. Per il primo accesso serve internet.';
+  if (c.includes('too-many-requests')) return 'Troppi tentativi: riprova tra qualche minuto.';
+  if (c.includes('popup-closed') || c.includes('cancelled-popup')) return '';
+  if (c.includes('unauthorized-domain')) return 'Questo indirizzo non è autorizzato in Firebase: aggiungilo in Authentication → Impostazioni → Domini autorizzati.';
+  if (c.includes('operation-not-allowed')) return 'Questo metodo di accesso non è attivo in Firebase (Authentication → Metodo di accesso).';
+  return 'Accesso non riuscito ('+(c||'errore')+'). Riprova.';
+}
+
+/* ---------- adapters ---------- */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function blobToB64(b){ return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(b); }); }
+function blobToDataURL(b){ return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = rej; fr.readAsDataURL(b); }); }
+
+function makeDB(F, fs, uid){
+  const fromCache = m => m.fromCache && navigator.onLine; // offline: the local copy is the best we have, treat it as loaded
+  const wrapQ = s => ({ docs: s.docs.map(d => ({ id: d.id, data: () => d.data() })), metadata: { fromCache: fromCache(s.metadata) } });
+  // Writes go to the local cache at once and sync in the background; don't hold the app's write queue while offline.
+  const settle = p => { p.catch(e => console.warn('sync', e)); return Promise.race([p, sleep(1500)]).catch(e => { throw { code: String(e && e.code || '').includes('permission') ? 'invalid_argument' : 'upstream_error' }; }); };
+  const D = ref => ({
+    set: data => settle(F.setDoc(ref, data)),
+    delete: () => settle(F.deleteDoc(ref)),
+    onSnapshot: (next, err) => F.onSnapshot(ref, { includeMetadataChanges: true }, s => next({ exists: s.exists(), data: () => s.data(), metadata: { fromCache: fromCache(s.metadata) } }), err),
+  });
+  const Q = (ref, isCol) => ({
+    orderBy: (f, dir) => Q(F.query(ref, F.orderBy(f, dir)), false),
+    limit: n => Q(F.query(ref, F.limit(n)), false),
+    onSnapshot: (next, err) => F.onSnapshot(ref, { includeMetadataChanges: true }, s => next(wrapQ(s)), err),
+    doc: id => { if (!isCol) throw new Error('doc() on query'); return D(F.doc(ref, id)); },
+  });
+  return { collection: c => Q(F.collection(fs, 'users', uid, c), true), doc: p => D(F.doc(fs, 'users', uid, ...p.split('/'))) };
+}
+
+/* Photos: Firebase file storage needs a paid plan, so photos are shrunk and kept inside the recipe itself. */
+const assetsAdapter = {
+  async upload(blob){
+    const url = URL.createObjectURL(blob);
+    try {
+      const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      const k = Math.min(1, 900 / Math.max(im.naturalWidth, im.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      let q = .74, data = c.toDataURL('image/jpeg', q);
+      while (data.length > 600000 && q > .4){ q -= .12; data = c.toDataURL('image/jpeg', q); }
+      return { id: 'p' + Date.now().toString(36), url: data, sizeBytes: data.length, contentType: 'image/jpeg' };
+    } finally { URL.revokeObjectURL(url); }
+  },
+  async delete(){ return; },
+};
+
+const AI_MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+const aiConf = () => ({ key: LS.get('rd-ai-key') || '', model: LS.get('rd-ai-model') || '' });
+async function geminiCall(key, model, input, opts = {}){
+  const parts = [{ text: typeof input === 'string' ? input : input.map(m => (m.role === 'assistant' ? 'Assistente: ' : '') + m.content).join('\n\n') }];
+  for (const b of opts.images || []) parts.push({ inline_data: { mime_type: b.type || 'image/jpeg', data: await blobToB64(b) } });
+  const body = JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: opts.json ? { responseMimeType: 'application/json', temperature: .4 } : { temperature: .7 } });
+  const list = model ? [model] : [...new Set([LS.get('rd-ai-ok'), ...AI_MODELS].filter(Boolean))];
+  let last = null;
+  for (const m of list){
+    let r;
+    try { r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(m) + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body, signal: opts.signal }); }
+    catch(e){ throw { code: 'upstream_error', message: 'nessuna connessione' }; }
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 404){ last = { code: 'upstream_error', message: 'modello ' + m + ' non trovato' }; continue; }
+    if (r.status === 429) throw { code: 'rate_limited', message: 'limite gratuito raggiunto, riprova più tardi' };
+    if (!r.ok) throw { code: r.status === 400 || r.status === 403 ? 'not_granted' : 'upstream_error', message: (j.error && j.error.message) || ('errore ' + r.status) };
+    if (!model) LS.set('rd-ai-ok', m);
+    const text = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).filter(p => !p.thought).map(p => p.text || '').join('');
+    if (!text) throw { code: 'upstream_error', message: 'risposta vuota' };
+    return text;
+  }
+  throw last || { code: 'upstream_error', message: 'nessun modello disponibile' };
+}
+function parseJSON(t){
+  const s = String(t).replace(/^\s*```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  try { return JSON.parse(s); } catch(e){}
+  const a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a >= 0 && b > a) return JSON.parse(s.slice(a, b + 1));
+  throw { code: 'upstream_error', message: 'risposta non valida' };
+}
+function makeSample(){
+  const { key, model } = aiConf(); if (!key) return null;
+  const fn = async (input, opts = {}) => { const text = await geminiCall(key, model, input, opts); if (opts.onText) try { opts.onText({ text, delta: text }); } catch(e){} return { text, truncated: false }; };
+  fn.json = async (input, opts = {}) => parseJSON(await geminiCall(key, model, input, { ...opts, json: true }));
+  fn.limits = async () => ({ images: { maxCount: 6 } });
+  return fn;
+}
+
+function makeDictation(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return null;
+  const cb = { p: [], f: [], s: [] }; let rec = null;
+  const emit = (k, v) => cb[k].forEach(f => { try { f(v); } catch(e){} });
+  return {
+    onPartial: f => { cb.p.push(f); return () => {}; }, onFinal: f => { cb.f.push(f); return () => {}; }, onState: f => { cb.s.push(f); return () => {}; },
+    start(){
+      return new Promise((res, rej) => {
+        let started = false, reason = 'stopped';
+        try { rec = new SR(); } catch(e){ rej({ code: 'unavailable' }); return; }
+        rec.lang = 'it-IT'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+        rec.onstart = () => { started = true; emit('s', { state: 'listening' }); res(); };
+        rec.onresult = e => { let interim = ''; for (let i = e.resultIndex; i < e.results.length; i++){ const r = e.results[i]; if (r.isFinal) emit('f', { text: r[0].transcript.trim() }); else interim += r[0].transcript; } if (interim) emit('p', { text: interim.trim() }); };
+        rec.onerror = e => { reason = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'not_granted' : (e.error === 'no-speech' || e.error === 'aborted') ? 'stopped' : 'upstream_error'; if (!started) rej({ code: reason }); };
+        rec.onend = () => { rec = null; if (started) emit('s', { state: 'idle', reason }); };
+        try { rec.start(); } catch(e){ rej({ code: 'upstream_error' }); }
+      });
+    },
+    async stop(){ if (rec) try { rec.stop(); } catch(e){} },
+  };
+}
+
+const downloadsAdapter = {
+  async save({ filename, data }){
+    const type = /\.json$/i.test(filename) ? 'application/json' : 'text/plain';
+    const blob = data instanceof Blob ? data : new Blob([data], { type: type + ';charset=utf-8' });
+    const mobile = isIOS || /android/i.test(navigator.userAgent);
+    if (mobile && navigator.canShare){
+      const file = new File([blob], filename, { type });
+      if (navigator.canShare({ files: [file] })){
+        try { await navigator.share({ files: [file], title: filename }); return; }
+        catch(e){ if (e && e.name === 'AbortError') throw { code: 'declined' }; }
+      }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  },
+};
+
+function iosGuide(){
+  const d = document.createElement('div'); d.className = 'ios-guide'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', 'Installa su iPhone');
+  d.innerHTML = '<div class="ig-card"><h2>Installa su iPhone</h2><ol>' +
+    '<li>Apri questa pagina con <b>Safari</b>.</li>' +
+    '<li>Tocca il tasto <b>Condividi</b> <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg> in basso.</li>' +
+    '<li>Scegli <b>Aggiungi alla schermata Home</b>, poi <b>Aggiungi</b>.</li></ol>' +
+    '<p>L\'app comparirà con la sua icona e si aprirà a schermo intero, senza barre di Safari.</p><button class="g-btn">Ho capito</button></div>';
+  d.onclick = e => { if (e.target === d || e.target.tagName === 'BUTTON') d.remove(); };
+  document.body.append(d);
+}
+const desktopAdapter = {
+  install: {
+    async state(){
+      if (standalone()) return 'installed';
+      if (isIOS) return 'available';
+      if (!bip) await Promise.race([new Promise(r => bipWaiters.push(r)), sleep(3000)]);
+      return bip ? 'available' : 'unavailable';
+    },
+    async request(){
+      if (isIOS && !standalone()){ iosGuide(); return 'dismissed'; }
+      if (!bip) return 'unavailable';
+      const e = bip; bip = null; await e.prompt(); const c = await e.userChoice.catch(() => ({ outcome: 'dismissed' }));
+      return c.outcome === 'accepted' ? 'installed' : 'dismissed';
+    },
+  },
+  app: { dock: {
+    async setIcon(){},
+    async setBadge(t){ try { if (!navigator.setAppBadge) return; if (t) await navigator.setAppBadge(Number(t) || undefined); else await navigator.clearAppBadge(); } catch(e){} },
+  } },
+};
+
+/* ---------- start ---------- */
+let appLoaded = false;
+function startApp(db, email, signOut){
+  window.RD = {
+    version: VERSION, email: () => email,
+    signOut,
+    ai: aiConf,
+    setAI(key, model){ LS.set('rd-ai-key', key || null); LS.set('rd-ai-model', model || null); LS.set('rd-ai-ok', null); },
+    async testAI(key, model){ const t = await geminiCall(key, model, 'Rispondi solo con JSON {"ok":true}', { json: true }); parseJSON(t); },
+    async update(){
+      try { if (swReg) await swReg.update(); const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch(e){}
+      location.reload();
+    },
+  };
+  const caps = { db, sample: makeSample(), assets: assetsAdapter, downloads: downloadsAdapter, dictation: makeDictation(), desktop: desktopAdapter };
+  window.claude = { use: async name => (name in caps ? caps[name] : null) };
+  gate.hidden = true;
+  if (appLoaded) return; appLoaded = true;
+  const s = document.createElement('script'); s.src = 'app.js?v=' + VERSION; document.body.append(s);
+}
+
+const AUTH = {};
+async function main(){
+  const configured = firebaseConfig && firebaseConfig.apiKey && firebaseConfig.projectId;
+  if (LS.get('rd-mode') === 'local' || !configured){
+    if (!configured && LS.get('rd-mode') !== 'local'){ gateView('setup'); return; }
+    startApp(null, 'Solo su questo dispositivo', () => { LS.set('rd-mode', null); location.reload(); });
+    return;
+  }
+  gateView('loading');
+  let A, F;
+  try { [{ initializeApp: A }] = [await import(FB + 'firebase-app.js')]; } catch(e){ gate.hidden = false; $('#gate .g-body').innerHTML = '<p class="g-sub">Non riesco a caricare l\'app: serve internet per il primo avvio.</p><button class="g-btn" onclick="location.reload()">Riprova</button>'; return; }
+  const [au, F_] = await Promise.all([import(FB + 'firebase-auth.js'), import(FB + 'firebase-firestore.js')]); F = F_;
+  const app = A(firebaseConfig);
+  const auth = au.getAuth(app); auth.languageCode = 'it';
+  let fs;
+  try { fs = F.initializeFirestore(app, { ignoreUndefinedProperties: true, localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
+  catch(e){ fs = F.getFirestore(app); }
+  AUTH.signIn = (e, p) => au.signInWithEmailAndPassword(auth, e, p);
+  AUTH.signUp = (e, p) => au.createUserWithEmailAndPassword(auth, e, p);
+  AUTH.reset = e => au.sendPasswordResetEmail(auth, e);
+  AUTH.google = () => au.signInWithPopup(auth, new au.GoogleAuthProvider());
+  au.onAuthStateChanged(auth, user => {
+    if (!user){ if (appLoaded){ location.reload(); return; } gateView('login'); return; }
+    startApp(makeDB(F, fs, user.uid), user.email || 'Account', () => au.signOut(auth));
+  });
+}
+main();
