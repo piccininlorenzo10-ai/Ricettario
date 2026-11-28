@@ -697,7 +697,7 @@ function openBought(line){
 
 /* ---------- L’AI helpers ---------- */
 const canAsk = () => !!sample;
-const askErr = e => e && e.code==='not_granted' ? 'Non hai dato il permesso di chiedere all’AI.' : e && e.code==='rate_limited' ? 'Troppe richieste all’AI: riprova tra poco.' : 'L’AI non ha risposto. Riprova.';
+const askErr = e => e && e.code==='not_granted' ? 'La chiave dell’AI non è valida: controllala in Statistiche → Assistente AI.' : e && e.code==='rate_limited' ? 'Troppe richieste all’AI: riprova tra poco.' : 'L’AI non ha risposto. Riprova.';
 async function shrink(file, max){
   try{ const {im,url} = await loadImg(file); const c = toCanvas(im, 0, max||1600); URL.revokeObjectURL(url);
     return await new Promise(res=>c.toBlob(b=>res(b||file),'image/jpeg',.85)); } catch(e){ return file; }
@@ -812,7 +812,7 @@ function openImport(){
         : st.err ? h('div',{class:'note warn', style:'margin:0'}, h('span',{}, st.err)) : null,
       st.phase==='loading' ? h('div',{class:'status'}, h('span',{class:'spin'}),'L’AI sta leggendo la ricetta…')
         : h('button',{class:'btn fill big', disabled:!canAsk(), onclick:run}, icon('sparkle','sm'),'Leggi la ricetta'),
-      h('div',{class:'sec-f'}, canAsk() ? 'Ricetta trovata su un sito? Copia il testo dalla pagina e incollalo, oppure fai degli screenshot: i link da soli non posso aprirli.' : 'Serve il permesso di usare l’AI da questa app.')
+      h('div',{class:'sec-f'}, canAsk() ? 'Ricetta trovata su un sito? Copia il testo dalla pagina e incollalo, oppure fai degli screenshot: i link da soli non posso aprirli.' : 'Per questa funzione accendi l’Assistente AI (gratis): Statistiche → Assistente AI.')
     ];
   }});
 }
@@ -857,7 +857,7 @@ function openVoiceAdd(){
   const parse = async () => {
     const text = (document.getElementById('vo-text')||{}).value||''; st.text = text;
     if (!text.trim()){ st.err='Scrivi o detta cosa hai comprato.'; drawSheet(); return; }
-    if (!canAsk()){ st.err='Serve il permesso di usare l’AI da questa app.'; drawSheet(); return; }
+    if (!canAsk()){ st.err='Per questa funzione accendi l’Assistente AI (gratis): Statistiche → Assistente AI.'; drawSheet(); return; }
     st.phase='loading'; st.err=''; drawSheet();
     const names = Object.values(S.items).filter(i=>!i.leftover).map(i=>i.name+' ('+i.unit+')').join(', ') || '(nessuno)';
     const prompt = 'Oggi è '+todayISO()+'. In un\'app per la dispensa di casa, l\'utente ha detto cosa ha comprato: "'+text.slice(0,2000).replace(/"/g,"'")+'".\n' +
