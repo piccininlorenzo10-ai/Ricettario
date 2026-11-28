@@ -697,7 +697,7 @@ function openBought(line){
 
 /* ---------- L’AI helpers ---------- */
 const canAsk = () => !!sample;
-const askErr = e => e && e.code==='not_granted' ? 'La chiave dell’AI non è valida: controllala in Statistiche → Assistente AI.' : e && e.code==='rate_limited' ? 'Troppe richieste all’AI: riprova tra poco.' : 'L’AI non ha risposto. Riprova.';
+const askErr = e => e && e.code==='not_granted' ? 'La chiave dell’AI non è valida: controllala in Statistiche → Assistente AI.' : e && e.code==='rate_limited' ? 'Troppe richieste all’AI: riprova tra poco.' : 'L’AI non ha risposto'+(e && e.message ? ': '+e.message : '')+'. Riprova.';
 async function shrink(file, max){
   try{ const {im,url} = await loadImg(file); const c = toCanvas(im, 0, max||1600); URL.revokeObjectURL(url);
     return await new Promise(res=>c.toBlob(b=>res(b||file),'image/jpeg',.85)); } catch(e){ return file; }
@@ -1375,7 +1375,7 @@ function updateSplash(){
   const ready = Object.values(S.recipes).filter(r=>recipeStatus(r,num(r.servings)||1).missing===0).length;
   const soon = Object.values(S.items).filter(i=>itemFlag(i)).length;
   const prod = Object.values(S.items).filter(i=>total(i)>0).length;
-  m.replaceChildren(...[[ready, ready===1?'ricetta pronta':'ricette pronte'],[soon,'da usare presto'],[prod, prod===1?'prodotto':'prodotti']].map(([n,l])=>h('div',{}, h('b',{}, wait?'…':n), h('span',{}, l))));
+  m.replaceChildren(...[[Object.keys(S.recipes).length, (Object.keys(S.recipes).length===1?'ricetta':'ricette')+(ready?' · '+ready+(ready===1?' pronta':' pronte'):'')],[soon,'da usare presto'],[prod, prod===1?'prodotto':'prodotti']].map(([n,l])=>h('div',{}, h('b',{}, wait?'…':n), h('span',{}, l))));
   const al = alerts(), box = splash.querySelector('#sp-al'); if (box){ box.hidden = !al.length || wait; box.replaceChildren(h('span',{class:'aic'}, icon('bell','sm')), h('span',{}, h('b',{},'Da usare presto: '), al.slice(0,3).map(i=>i.leftover?i.name.replace(/^Avanzi · /,'avanzi di '):i.name).join(', ')+(al.length>3?' e altri '+(al.length-3):''))); }
 }
 function hideSplash(){ if (!splash) return; const s = splash; splash = null; s.classList.add('out'); setTimeout(()=>s.remove(), 470); }

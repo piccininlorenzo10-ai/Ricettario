@@ -3,7 +3,7 @@
    (Firestore for data, Gemini for optional AI, Web Speech for voice, files for downloads) and loads app.js. */
 import { firebaseConfig } from './config.js';
 
-const VERSION = '1.0.3';
+const VERSION = '1.0.4';
 const FB_VERSIONS = ['13.4.0', '13.2.0']; // 13.4.0 is the version Firebase's own console gives
 let FB = 'https://www.gstatic.com/firebasejs/' + FB_VERSIONS[0] + '/';
 const $ = s => document.querySelector(s);
@@ -123,17 +123,28 @@ async function geminiCall(key, model, input, opts = {}){
   const list = model ? [model] : [...new Set([LS.get('rd-ai-ok'), ...AI_MODELS].filter(Boolean))];
   let last = null;
   for (const m of list){
-    let r;
-    try { r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(m) + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body, signal: opts.signal }); }
-    catch(e){ throw { code: 'upstream_error', message: 'nessuna connessione' }; }
-    const j = await r.json().catch(() => ({}));
-    if (r.status === 404){ last = { code: 'upstream_error', message: 'modello ' + m + ' non trovato' }; continue; }
-    if (r.status === 429) throw { code: 'rate_limited', message: 'limite gratuito raggiunto, riprova più tardi' };
-    if (!r.ok) throw { code: r.status === 400 || r.status === 403 ? 'not_granted' : 'upstream_error', message: (j.error && j.error.message) || ('errore ' + r.status) };
-    if (!model) LS.set('rd-ai-ok', m);
-    const text = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).filter(p => !p.thought).map(p => p.text || '').join('');
-    if (!text) throw { code: 'upstream_error', message: 'risposta vuota' };
-    return text;
+    // Free models are often busy (503) or out of quota (429): wait and retry, then move on to the next model.
+    for (let attempt = 0; attempt < 3; attempt++){
+      let r;
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 150000);
+      if (opts.signal) opts.signal.addEventListener('abort', () => ctl.abort(), { once: true });
+      try { r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(m) + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body, signal: ctl.signal }); }
+      catch(e){ clearTimeout(t); if (opts.signal && opts.signal.aborted) throw { code: 'aborted', message: 'annullato' }; last = { code: 'upstream_error', message: navigator.onLine ? 'tempo scaduto, troppe immagini o connessione lenta' : 'nessuna connessione' }; break; }
+      clearTimeout(t);
+      const j = await r.json().catch(() => ({}));
+      const emsg = (j.error && j.error.message) || ('errore ' + r.status);
+      if (r.status === 404){ last = { code: 'upstream_error', message: 'modello ' + m + ' non trovato' }; break; }
+      if (r.status === 429){ last = { code: 'rate_limited', message: 'limite gratuito raggiunto, riprova più tardi' }; break; }
+      if (r.status >= 500){ last = { code: 'upstream_error', message: 'il servizio di Google è sovraccarico, riprova tra poco' }; await sleep(attempt ? 6000 : 2500); continue; }
+      if (r.status === 403 || /API.?KEY|api key/i.test(emsg)) throw { code: 'not_granted', message: emsg };
+      if (!r.ok) throw { code: 'upstream_error', message: emsg };
+      if (!model) LS.set('rd-ai-ok', m);
+      const c = j.candidates && j.candidates[0];
+      const text = ((c && c.content && c.content.parts) || []).filter(p => !p.thought).map(p => p.text || '').join('');
+      if (!text) throw { code: 'upstream_error', message: c && c.finishReason === 'SAFETY' ? 'contenuto bloccato dai filtri di Google' : 'risposta vuota' };
+      if (c.finishReason === 'MAX_TOKENS' && opts.json) throw { code: 'upstream_error', message: 'ricetta troppo lunga in una volta sola: prova con meno immagini' };
+      return text;
+    }
   }
   throw last || { code: 'upstream_error', message: 'nessun modello disponibile' };
 }
