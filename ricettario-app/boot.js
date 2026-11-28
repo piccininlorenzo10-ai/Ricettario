@@ -3,8 +3,9 @@
    (Firestore for data, Gemini for optional AI, Web Speech for voice, files for downloads) and loads app.js. */
 import { firebaseConfig } from './config.js';
 
-const VERSION = '1.0.0';
-const FB = 'https://www.gstatic.com/firebasejs/13.2.0/';
+const VERSION = '1.0.1';
+const FB_VERSIONS = ['13.4.0', '13.2.0']; // 13.4.0 is the version Firebase's own console gives
+let FB = 'https://www.gstatic.com/firebasejs/' + FB_VERSIONS[0] + '/';
 const $ = s => document.querySelector(s);
 const LS = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k, v){ try { v==null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch(e){} } };
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
@@ -244,17 +245,24 @@ function startApp(db, email, signOut){
 const AUTH = {};
 async function main(){
   const configured = firebaseConfig && firebaseConfig.apiKey && firebaseConfig.projectId;
+  if (configured && LS.get('rd-mode') === 'local') LS.set('rd-mode', null); // Firebase is set up now: leave trial mode
   if (LS.get('rd-mode') === 'local' || !configured){
     if (!configured && LS.get('rd-mode') !== 'local'){ gateView('setup'); return; }
     startApp(null, 'Solo su questo dispositivo', () => { LS.set('rd-mode', null); location.reload(); });
     return;
   }
   gateView('loading');
-  let A, F;
-  try { [{ initializeApp: A }] = [await import(FB + 'firebase-app.js')]; } catch(e){ gate.hidden = false; $('#gate .g-body').innerHTML = '<p class="g-sub">Non riesco a caricare l\'app: serve internet per il primo avvio.</p><button class="g-btn" onclick="location.reload()">Riprova</button>'; return; }
-  const [au, F_] = await Promise.all([import(FB + 'firebase-auth.js'), import(FB + 'firebase-firestore.js')]); F = F_;
-  const app = A(firebaseConfig);
-  const auth = au.getAuth(app); auth.languageCode = 'it';
+  const fatal = (msg, e) => { console.error(e); gate.hidden = false; $('#gate .g-body').innerHTML = '<p class="g-sub">' + msg + '</p><p class="g-note">Dettaglio: ' + String(e && (e.code || e.message) || e).replace(/[<>&]/g, '') + '</p><button class="g-btn" onclick="location.reload()">Riprova</button>'; };
+  let A, au, F, lastErr;
+  for (const v of FB_VERSIONS){
+    const base = 'https://www.gstatic.com/firebasejs/' + v + '/';
+    try { const m = await Promise.all([import(base + 'firebase-app.js'), import(base + 'firebase-auth.js'), import(base + 'firebase-firestore.js')]); A = m[0].initializeApp; au = m[1]; F = m[2]; FB = base; break; }
+    catch(e){ lastErr = e; }
+  }
+  if (!A) return fatal('Non riesco a caricare Firebase. Per il primo avvio serve internet.', lastErr);
+  let app, auth;
+  try { app = A(firebaseConfig); auth = au.getAuth(app); auth.languageCode = 'it'; }
+  catch(e){ return fatal('La configurazione di Firebase in config.js non è valida.', e); }
   let fs;
   try { fs = F.initializeFirestore(app, { ignoreUndefinedProperties: true, localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
   catch(e){ fs = F.getFirestore(app); }
