@@ -3,7 +3,7 @@
    (Firestore for data, Gemini for optional AI, Web Speech for voice, files for downloads) and loads app.js. */
 import { firebaseConfig } from './config.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const FB_VERSIONS = ['13.4.0', '13.2.0']; // 13.4.0 is the version Firebase's own console gives
 let FB = 'https://www.gstatic.com/firebasejs/' + FB_VERSIONS[0] + '/';
 const $ = s => document.querySelector(s);
@@ -78,7 +78,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 function blobToB64(b){ return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(b); }); }
 function blobToDataURL(b){ return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = rej; fr.readAsDataURL(b); }); }
 
-function makeDB(F, fs, uid){
+function makeDB(F, fs, base){
   const fromCache = m => m.fromCache && navigator.onLine; // offline: the local copy is the best we have, treat it as loaded
   const wrapQ = s => ({ docs: s.docs.map(d => ({ id: d.id, data: () => d.data() })), metadata: { fromCache: fromCache(s.metadata) } });
   // Writes go to the local cache at once and sync in the background; don't hold the app's write queue while offline.
@@ -94,7 +94,68 @@ function makeDB(F, fs, uid){
     onSnapshot: (next, err) => F.onSnapshot(ref, { includeMetadataChanges: true }, s => next(wrapQ(s)), err),
     doc: id => { if (!isCol) throw new Error('doc() on query'); return D(F.doc(ref, id)); },
   });
-  return { collection: c => Q(F.collection(fs, 'users', uid, c), true), doc: p => D(F.doc(fs, 'users', uid, ...p.split('/'))) };
+  return { collection: c => Q(F.collection(fs, ...base, c), true), doc: p => D(F.doc(fs, ...base, ...p.split('/'))) };
+}
+
+/* ---------- shared family pantry ----------
+   households/{code} = { members:[uid…], names:{uid:email}, owner }. Members read and write households/{code}/…
+   instead of users/{uid}/…; personal data stays untouched under users/{uid} and comes back when you leave. */
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej({ code: 'timeout' }), ms))]);
+async function resolveFamily(F, fs, uid){
+  const key = 'rd-fam-' + uid; let hid = LS.get(key);
+  try { const s = await withTimeout(F.getDoc(F.doc(fs, 'users', uid, 'meta', 'family')), 5000); hid = s.exists() ? (s.data().hid || null) : null; LS.set(key, hid); } catch(e){}
+  if (!hid) return null;
+  try { const h = await withTimeout(F.getDoc(F.doc(fs, 'households', hid)), 5000);
+    if (!h.exists() || !(h.data().members || []).includes(uid)){ LS.set(key, null); return null; } return hid; }
+  catch(e){ return hid; } // offline: trust the last known family
+}
+function makeFamily(F, fs, uid, email, hid){
+  const ALPH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const newCode = () => { const a = crypto.getRandomValues(new Uint8Array(10)); return [...a].map(x => ALPH[x % ALPH.length]).join(''); };
+  const meta = () => F.doc(fs, 'users', uid, 'meta', 'family');
+  const perm = e => { const c = String(e && e.code || ''); if (c.includes('permission')) throw { code: 'rules', message: 'Firebase ha rifiutato: aggiorna le regole (Firestore → Regole) con quelle nuove.' }; throw e; };
+  async function copy(from, to, cols){
+    for (const c of cols){
+      const snap = await F.getDocs(F.collection(fs, ...from, c)); const docs = snap.docs;
+      for (let i = 0; i < docs.length; i += 40) await Promise.all(docs.slice(i, i + 40).map(d => F.setDoc(F.doc(fs, ...to, c, d.id), d.data())));
+    }
+  }
+  const done = h => { LS.set('rd-fam-' + uid, h); location.reload(); };
+  return {
+    available: true, code: hid, me: uid,
+    async info(){
+      if (!hid) return null;
+      const s = await F.getDoc(F.doc(fs, 'households', hid)); if (!s.exists()) return null; const d = s.data();
+      return { code: hid, owner: d.owner, members: (d.members || []).map(u => ({ uid: u, email: (d.names || {})[u] || 'Account', me: u === uid })) };
+    },
+    async create(){
+      const h = newCode();
+      try {
+        await F.setDoc(F.doc(fs, 'households', h), { members: [uid], names: { [uid]: email }, owner: uid, created: new Date().toISOString() });
+        await copy(['users', uid], ['households', h], ['items', 'recipes', 'lists', 'log']);
+        await F.setDoc(meta(), { hid: h });
+      } catch(e){ perm(e); }
+      done(h);
+    },
+    async join(code, bringRecipes){
+      const h = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (h.length < 6) throw { code: 'bad', message: 'Il codice non è completo.' };
+      try {
+        const ref = F.doc(fs, 'households', h); const s = await F.getDoc(ref);
+        if (!s.exists()) throw { code: 'bad', message: 'Nessuna famiglia con questo codice.' };
+        if (!(s.data().members || []).includes(uid)) await F.updateDoc(ref, { members: F.arrayUnion(uid), ['names.' + uid]: email });
+        if (bringRecipes) await copy(['users', uid], ['households', h], ['recipes']);
+        await F.setDoc(meta(), { hid: h });
+      } catch(e){ if (e && e.code === 'bad') throw e; perm(e); }
+      done(h);
+    },
+    async leave(){
+      if (!hid) return;
+      try { await F.updateDoc(F.doc(fs, 'households', hid), { members: F.arrayRemove(uid) }); } catch(e){ console.warn(e); }
+      await F.deleteDoc(meta()).catch(() => {});
+      done(null);
+    },
+  };
 }
 
 /* Photos: Firebase file storage needs a paid plan, so photos are shrunk and kept inside the recipe itself. */
@@ -234,9 +295,9 @@ const desktopAdapter = {
 
 /* ---------- start ---------- */
 let appLoaded = false;
-function startApp(db, email, signOut){
+function startApp(db, email, signOut, family){
   window.RD = {
-    version: VERSION, email: () => email,
+    version: VERSION, email: () => email, family: family || null,
     signOut,
     ai: aiConf,
     setAI(key, model){ LS.set('rd-ai-key', key || null); LS.set('rd-ai-model', model || null); LS.set('rd-ai-ok', null); },
@@ -281,9 +342,10 @@ async function main(){
   AUTH.signUp = (e, p) => au.createUserWithEmailAndPassword(auth, e, p);
   AUTH.reset = e => au.sendPasswordResetEmail(auth, e);
   AUTH.google = () => au.signInWithPopup(auth, new au.GoogleAuthProvider());
-  au.onAuthStateChanged(auth, user => {
+  au.onAuthStateChanged(auth, async user => {
     if (!user){ if (appLoaded){ location.reload(); return; } gateView('login'); return; }
-    startApp(makeDB(F, fs, user.uid), user.email || 'Account', () => au.signOut(auth));
+    const hid = await resolveFamily(F, fs, user.uid);
+    startApp(makeDB(F, fs, hid ? ['households', hid] : ['users', user.uid]), user.email || 'Account', () => au.signOut(auth), makeFamily(F, fs, user.uid, user.email || 'Account', hid));
   });
 }
 main();
