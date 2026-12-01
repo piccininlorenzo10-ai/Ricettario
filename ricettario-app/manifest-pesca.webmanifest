@@ -1,0 +1,60 @@
+{
+  "name": "Ricettario e Dispensa",
+  "short_name": "Ricettario",
+  "description": "Ricette, scorte della dispensa, lista della spesa e anti-spreco.",
+  "lang": "it",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FDF2EA",
+  "theme_color": "#FDF2EA",
+  "categories": [
+    "food",
+    "lifestyle",
+    "productivity"
+  ],
+  "icons": [
+    {
+      "src": "icons/icon-192-pesca.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512-pesca.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/maskable-512-pesca.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Scorte",
+      "url": "./#scorte",
+      "icons": [
+        {
+          "src": "icons/icon-192-pesca.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Lista della spesa",
+      "url": "./#spesa",
+      "icons": [
+        {
+          "src": "icons/icon-192-pesca.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ]
+}
