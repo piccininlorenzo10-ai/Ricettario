@@ -537,6 +537,7 @@ function featureSettings(){
       appearanceExtra(),
       h('div',{class:'cell colcell'}, h('span',{class:'grow'}, h('span',{class:'t'},'Colore dell\'app'), h('span',{class:'s'}, THEMES.find(x=>x[0]===cur)[1])),
         h('div',{class:'swatches', role:'radiogroup', 'aria-label':'Colore dell\'app'}, THEMES.map(([k,l,c])=>h('button',{class:'sw', role:'radio', 'aria-checked':String(cur===k), 'aria-label':l, title:l, style:'--c:'+c, onclick:()=>{ LSX.set('rd-theme', k==='azzurro'?null:k); withTransition(()=>{ applyTheme(k); render(); }); vibe(8); }})))),
+      h('button',{class:'cell', onclick:()=>openGuide(0)}, h('span',{class:'grow'}, h('span',{class:'t'},'Guida all\'uso'), h('span',{class:'s'},'Giro interattivo con prove da toccare')), icon('chev','chev')),
       h('button',{class:'cell', onclick:openSeasonBg}, h('span',{class:'grow'}, h('span',{class:'t'},'Sfondo di stagione'), h('span',{class:'s'}, (SEASONS.find(x=>x[0]===seasonPref())||SEASONS[0])[1])), icon('chev','chev')),
       h('button',{class:'cell', onclick:openPlaces}, h('span',{class:'grow'}, h('span',{class:'t'},'Ripiani e zone'), h('span',{class:'s'}, placesList().join(', '))), icon('chev','chev')),
       h('button',{class:'cell', onclick:openAlways}, h('span',{class:'grow'}, h('span',{class:'t'},'Sempre disponibili'), h('span',{class:'s'}, alwaysList().join(', ') || 'Nessuno')), icon('chev','chev')),
@@ -1194,7 +1195,7 @@ collectionChips = function(){
 function vOggi(){
   const hr = new Date().getHours(); const hello = hr<5 ? 'Buonanotte' : hr<12 ? 'Buongiorno' : hr<18 ? 'Buon pomeriggio' : 'Buonasera';
   const t = todayISO(); const day = (S.plan.week||{})[t] || {};
-  const out = [ ltitle(hello), ...notes() ];
+  const out = [ ltitle(hello), ...notes(), guideCard() ];
   const recipes = Object.keys(S.recipes).length, items = Object.values(S.items);
   if (!recipes && !items.length){
     out.push(emptyBox('pot','Benvenuto nel tuo Ricettario','Comincia dalle ricette o dalla dispensa: poi qui trovi ogni giorno cosa cucinare e cosa sta per scadere.', h('button',{class:'btn fill', onclick:()=>{ location.hash='ricette'; }},'Aggiungi una ricetta'), h('button',{class:'btn', onclick:()=>{ location.hash='scorte'; }},'Riempi la dispensa')));
@@ -1413,6 +1414,143 @@ function openSeasonBg(){
   }});
 }
 setTimeout(applySeason, 400);
+
+/* ================= v1.4.1: guida interattiva ================= */
+const GD_KEY = 'rd-guide-seen';
+function guideSeen(){ return !!LSX.get(GD_KEY); }
+function guideCard(){
+  if (guideSeen()) return null;
+  return h('div',{class:'gdcard'},
+    h('span',{class:'gdc-ic'}, icon('sparkle')),
+    h('div',{class:'gdc-t'}, h('b',{},'Nuovo qui? Fai il giro guidato'), h('span',{},'Due minuti, con prove da toccare: ricette, dispensa, spesa, menù, colori e icona.')),
+    h('div',{class:'gdc-b'}, h('button',{class:'btn fill sm', onclick:()=>openGuide(0)},'Fai il giro'), h('button',{class:'btn plain sm', onclick:()=>{ LSX.set(GD_KEY,'1'); render(); }},'Più tardi')));
+}
+
+const GD_TABS = [
+  ['oggi','Oggi','Il riepilogo della giornata: i pasti da fare, cosa sta per scadere, i timer attivi e cosa comprare.'],
+  ['ricette','Ricette','Il tuo ricettario. Cerca, filtra per ingrediente, importa con l\'AI, da un link o scrivi a mano.'],
+  ['menu','Menù','La settimana a colpo d\'occhio. Scegli le ricette per ogni giorno e condividi il menù come immagine.'],
+  ['scorte','Scorte','Cosa hai in casa: dispensa, frigo, freezer e le tue zone. Con scadenze, scanner e scontrino.'],
+  ['spesa','Spesa','La lista si compila da sola da ciò che manca per le ricette e per il menù. Modalità supermercato inclusa.'],
+  ['statistiche','Statistiche','Quanto cucini e quanto spreco eviti, più tutte le impostazioni dell\'app.']
+];
+const GD_RECIPE_WAYS = [
+  ['Importa con l\'AI','Fotografi una pagina o incolli il testo: leggo titolo, ingredienti e passaggi per te.'],
+  ['Da un link','Incolli l\'indirizzo di una ricetta online o ricevi un link condiviso da un amico: si apre e la salvi.'],
+  ['Scrivi a mano','Il modo classico: titolo, ingredienti con quantità, passaggi, foto. Puoi sempre correggere dopo.']
+];
+const GD_SHOP = ['Pomodori pelati','Basilico','Parmigiano','Pasta'];
+const GD_DAYS = ['Lun','Mar','Mer','Gio','Ven','Sab','Dom'];
+const GD_DISHES = ['Pasta al pomodoro','Frittata','Risotto','Pizza','Insalata'];
+const GD_CHEF = [
+  ['Posso sostituirlo?','Burro → olio d\'oliva (usane 20% in meno). Panna → yogurt greco o latte con un po\' di farina. Uova → una banana schiacciata nei dolci.'],
+  ['Come lo conservo?','In frigo nel contenitore chiuso, sul ripiano centrale. Prima di congelare dividi in porzioni: dura 2–3 mesi.'],
+  ['Quanto dura aperto?','Di solito 3–4 giorni in frigo. Se cambia odore o colore, meglio non rischiare.'],
+  ['Senza lattosio?','Usa latte e yogurt delattosati; il parmigiano stagionato è già quasi privo di lattosio.']
+];
+const GD_PLATFORMS = {
+  iphone:['iPhone / iPad','Apri il sito con Safari','Tocca Condividi (il quadrato con la freccia)','Scegli "Aggiungi alla schermata Home"','Tocca Aggiungi: la pentola è sulla Home'],
+  android:['Android','Apri il sito con Chrome','Tocca i tre puntini in alto a destra','Scegli "Installa app" (o "Aggiungi a schermata Home")','Conferma: l\'icona appare nel cassetto e sulla Home'],
+  pc:['Computer','Apri il sito con Chrome o Edge','Cerca l\'icona di installazione a destra nella barra degli indirizzi','Clicca "Installa"','L\'app si apre in una finestra tutta sua, con la sua icona']
+};
+
+function gdSvgTab(v){ const s = document.querySelector('.tab[data-v="'+v+'"] svg'); return s ? s.cloneNode(true) : icon('pot'); }
+function gdTile(k){ return h('div',{class:'gd-tile'}, k); }
+function gdNote(t){ return h('div',{class:'gd-tip'}, icon('sparkle','sm'), h('span',{}, t)); }
+function gdGo(label, hash){ return h('button',{class:'btn tint', onclick:()=>{ closeSheet(); location.hash = hash; }}, label); }
+
+function openGuide(start){
+  const st = {i:Math.max(0,start||0), tab:'oggi', stars:0, way:0, pack:{opened:false, used:0}, shop:{}, days:{}, tl:10, run:false, iv:null, chef:-1, plat:'iphone', voice:false};
+  const stop = () => { if (st.iv){ clearInterval(st.iv); st.iv = null; } st.run = false; };
+  const STEPS = [
+    {k:'Benvenuto', t:'Il giro in sei schede', lead:'In basso trovi le sei schede dell\'app. Toccale per capire a cosa servono.', vis(){
+      const d = GD_TABS.find(x=>x[0]===st.tab);
+      return [ h('div',{class:'gd-tabs', role:'tablist'}, GD_TABS.map(([v,l])=>h('button',{class:'gd-tab', role:'tab', 'aria-selected':String(st.tab===v), onclick:()=>{ st.tab = v; drawSheet(); }}, gdSvgTab(v), h('span',{}, l)))),
+        h('div',{class:'gd-say', key:st.tab}, h('b',{}, d[1]), h('p',{}, d[2]), h('button',{class:'btn tint sm', onclick:()=>{ closeSheet(); location.hash = d[0]; }}, 'Vai a '+d[1])) ]; }},
+    {k:'Ricette', t:'Il tuo ricettario', lead:'Tre modi per aggiungere una ricetta. Toccali per vedere come funzionano. Poi dai tu le stelle a una ricetta di prova.', vis(){
+      const w = GD_RECIPE_WAYS[st.way];
+      return [ h('div',{class:'gd-rcard'}, h('div',{class:'gd-rph'}, icon('pot')), h('div',{class:'gd-rtx'}, h('b',{},'Pasta al pomodoro'), h('span',{},'20 min · 2 persone'),
+          h('div',{class:'gd-stars', role:'group', 'aria-label':'Il tuo voto'}, [1,2,3,4,5].map(n=>h('button',{class:st.stars>=n?'on':'', 'aria-label':n+' stelle', onclick:()=>{ st.stars = st.stars===n?0:n; vibe(8); drawSheet(); }}, '★'))),
+          h('span',{class:'gd-ok'}, st.stars ? 'Il tuo voto: '+st.stars+'/5. In famiglia ognuno ha il suo.' : 'Tocca le stelle per votare'))),
+        h('div',{class:'gd-seg'}, GD_RECIPE_WAYS.map(([l],k)=>h('button',{'aria-pressed':String(st.way===k), onclick:()=>{ st.way=k; drawSheet(); }}, l))),
+        h('div',{class:'gd-say', key:'w'+st.way}, h('p',{}, w[1])),
+        gdNote('Dentro una ricetta il pallino colorato dice se hai tutti gli ingredienti in dispensa.'), gdGo('Apri le ricette','ricette') ]; }},
+    {k:'Scorte', t:'La dispensa che sa cosa hai', lead:'Prova a usare un prodotto: la dispensa tiene il conto di confezioni chiuse e aperte.', vis(){
+      const p = st.pack; const left = Math.max(0, (p.opened?500:0) - p.used); const closed = p.opened?1:2;
+      return [ h('div',{class:'gd-item'}, h('span',{class:'gd-avatar'},'L'), h('div',{class:'gd-itx'}, h('b',{},'Latte'), h('span',{}, closed+(closed===1?' chiusa':' chiuse')+(p.opened?' · '+left+' ml aperti':'')+(p.opened?' · scade tra 4 giorni':'')),
+          h('div',{class:'gd-bar'}, h('i',{style:'width:'+(p.opened?Math.round(left/5):100)+'%'})))),
+        h('div',{class:'gd-row'},
+          h('button',{class:'btn tint', disabled:p.opened, onclick:()=>{ p.opened=true; vibe(10); drawSheet(); }}, 'Apri una confezione'),
+          h('button',{class:'btn tint', disabled:!p.opened||left<=0, onclick:()=>{ p.used += 100; vibe(8); drawSheet(); }}, 'Usa 100 ml'),
+          h('button',{class:'btn plain', onclick:()=>{ st.pack={opened:false, used:0}; drawSheet(); }}, 'Ricomincia')),
+        h('div',{class:'gd-chips'}, ['Scanner codice a barre','Foto dello scontrino','Freezer','Zone tue','Scorta minima'].map(x=>h('span',{class:'gd-chip'}, x))),
+        gdNote('Dallo scanner o dallo scontrino aggiungi tutta la spesa in pochi secondi, con le scadenze stimate.'), gdGo('Apri le scorte','scorte') ]; }},
+    {k:'Spesa', t:'La lista si scrive da sola', lead:'Le cose che mancano per le tue ricette e il menù finiscono qui. Spunta mentre fai la spesa.', vis(){
+      const done = GD_SHOP.filter(x=>st.shop[x]).length;
+      return [ h('div',{class:'gd-list'}, GD_SHOP.map(x=>h('button',{class:'gd-li'+(st.shop[x]?' done':''), onclick:()=>{ st.shop[x]=!st.shop[x]; vibe(8); drawSheet(); }}, h('span',{class:'gd-ck'}, st.shop[x]?icon('plus','sm'):null), h('span',{}, x)))),
+        h('div',{class:'gd-say', key:'s'+done}, h('p',{}, done===GD_SHOP.length ? 'Fatto! A fine spesa tutto passa in dispensa con un tocco, con le scadenze.' : done+' su '+GD_SHOP.length+' nel carrello. Spunta tutto per vedere cosa succede.')),
+        gdNote('La modalità supermercato ordina i prodotti per reparto e tiene lo schermo acceso.'), gdGo('Apri la spesa','spesa') ]; }},
+    {k:'Menù', t:'Pianifica la settimana', lead:'Tocca un giorno per assegnare una ricetta (tocca ancora per cambiarla, tienilo premuto per toglierla).', vis(){
+      const n = Object.keys(st.days).length;
+      return [ h('div',{class:'gd-week'}, GD_DAYS.map(d=>{ const k = st.days[d]; return h('button',{class:'gd-day'+(k!=null?' set':''), 'aria-label':d+(k!=null?': '+GD_DISHES[k]:': vuoto'),
+          onclick:()=>{ st.days[d] = k==null?0:(k+1)%GD_DISHES.length; vibe(8); drawSheet(); },
+          oncontextmenu:e=>{ e.preventDefault(); delete st.days[d]; drawSheet(); }}, h('span',{class:'gd-dn'}, d), h('span',{class:'gd-dd'}, k!=null?GD_DISHES[k]:'+')); })),
+        h('div',{class:'gd-say', key:'m'+n}, h('p',{}, n ? n+(n===1?' giorno pianificato':' giorni pianificati')+'. La schermata Oggi mostrerà il pasto di oggi, pronto da cucinare.' : 'Nessun giorno ancora. Anche "Riempi la settimana" lo fa da solo, usando prima ciò che sta per scadere.'))
+        , gdNote('Dal Menù puoi condividere la settimana come immagine con i colori della tua app.'), gdGo('Apri il menù','menu') ]; }},
+    {k:'Cucina', t:'Cucina senza toccare lo schermo', lead:'Nella modalità cucina vedi un passaggio per volta, con timer e lettura ad alta voce. Prova un timer.', vis(){
+      const C = 2*Math.PI*34, off = C*(1-st.tl/10);
+      const ring = h('span',{class:'gd-ring'}); ring.innerHTML = '<svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="34" class="bg"/><circle id="gd-arc" cx="40" cy="40" r="34" class="arc" stroke-dasharray="'+C.toFixed(1)+'" stroke-dashoffset="'+(C-off).toFixed(1)+'"/></svg>';
+      ring.append(h('b',{id:'gd-tn'}, st.tl>0?String(st.tl):'✓'));
+      return [ h('div',{class:'gd-timer'}, ring, h('div',{class:'gd-tx'}, h('b',{}, st.tl>0?(st.run?'In corso…':'Timer di prova: 10 secondi'):'Pronto! Così ti avvisa'), h('span',{}, 'Nelle ricette hai timer veri da minuti, con suono e notifica.'))),
+        h('div',{class:'gd-row'}, h('button',{class:'btn tint', onclick:()=>{ stop(); st.tl=10; st.run=true; drawSheet();
+            st.iv = setInterval(()=>{ st.tl--; const a=document.getElementById('gd-arc'), n=document.getElementById('gd-tn'); if (a) a.setAttribute('stroke-dashoffset', (C-C*(1-Math.max(0,st.tl)/10)).toFixed(1)); if (n) n.textContent = st.tl>0?String(st.tl):'✓'; if (st.tl<=0){ stop(); try{ beep(); }catch(e){} vibe(30); drawSheet(); } }, 1000); }}, st.run?'Riparti':'Avvia'),
+          h('button',{class:'btn tint', onclick:()=>{ try{ speak('Taglia le cipolle a fettine sottili e falle appassire in padella.'); }catch(e){} st.voice=true; drawSheet(); }}, icon('speaker','sm'), 'Ascolta un passaggio')),
+        st.voice ? h('div',{class:'gd-say'}, h('p',{}, 'Se non senti nulla controlla il volume e che il telefono non sia in silenzioso.')) : null,
+        gdNote('Su iPhone i comandi a voce non funzionano nell\'app installata, ma la lettura sì.') ]; }},
+    {k:'Chef', t:'Chiedi allo chef', lead:'Una chat con l\'AI che conosce la tua dispensa. Tocca una domanda per vedere che risposte dà.', vis(){
+      return [ h('div',{class:'gd-chat'}, GD_CHEF.map(([q],k)=>h('button',{class:'gd-q'+(st.chef===k?' on':''), onclick:()=>{ st.chef = st.chef===k?-1:k; drawSheet(); }}, q)),
+          st.chef>=0 ? [ h('div',{class:'gd-bub me'}, GD_CHEF[st.chef][0]), h('div',{class:'gd-bub ai', key:'c'+st.chef}, GD_CHEF[st.chef][1]) ] : h('div',{class:'gd-bub ai'}, 'Chiedimi sostituzioni, conservazione, durata, congelamento, abbinamenti…')),
+        gdNote('Lo trovi nelle ricette e nei prodotti: lì sa già di cosa parli. Serve l\'Assistente AI acceso nelle impostazioni.'),
+        h('button',{class:'btn tint', onclick:()=>{ closeSheet(); openChef({}); }}, 'Prova lo chef') ]; }},
+    {k:'Colori', t:'Rendila tua', lead:'Cambia davvero il colore dell\'app: lo vedi subito. Poi scegli chiaro o scuro e uno sfondo di stagione.', vis(){
+      const cur = LSX.get('rd-theme') || 'azzurro'; const dk = LSX.get('rd-dark') || 'auto';
+      return [ h('div',{class:'swatches gd-sw', role:'radiogroup', 'aria-label':'Colore dell\'app'}, THEMES.map(([k,l,c])=>h('button',{class:'sw', role:'radio', 'aria-checked':String(cur===k), 'aria-label':l, title:l, style:'--c:'+c, onclick:()=>{ LSX.set('rd-theme', k==='azzurro'?null:k); withTransition(()=>{ applyTheme(k); render(); drawSheet(); }); vibe(8); }}))),
+        h('div',{class:'gd-say'}, h('b',{}, (THEMES.find(x=>x[0]===cur)||THEMES[0])[1]), h('p',{}, 'Cambiano i colori, lo sfondo, il logo e la barra del telefono.')),
+        h('div',{class:'gd-seg'}, DARKS.map(([k,l])=>h('button',{'aria-pressed':String(dk===k), onclick:()=>{ LSX.set('rd-dark', k==='auto'?null:k); withTransition(()=>{ applyDark(k); drawSheet(); }); }}, l))),
+        h('button',{class:'btn tint', onclick:openSeasonBg}, 'Scegli lo sfondo di stagione') ]; }},
+    {k:'Famiglia', t:'Insieme e su più dispositivi', lead:'Con l\'accesso, ricette e scorte sono su tutti i tuoi dispositivi. Con la famiglia le condividi con chi vive con te.', vis(){
+      const dev = t => h('span',{class:'gd-dev'}, icon(t)); const mk = (a,b,c)=>h('div',{class:'gd-sync'}, dev(a), h('i',{class:'gd-ln'}), h('span',{class:'gd-cloud'},'Cloud'), h('i',{class:'gd-ln'}), dev(c));
+      return [ h('div',{class:'gd-diagram'}, h('div',{class:'gd-sync'}, h('span',{class:'gd-dev'},'Telefono'), h('i',{class:'gd-ln'}), h('span',{class:'gd-cloud'},'Cloud'), h('i',{class:'gd-ln'}), h('span',{class:'gd-dev'},'Computer'))),
+        h('div',{class:'gd-steps'}, ['Crei la famiglia: ricevi un codice','Lo mandi a chi vuoi','Chi lo inserisce vede le stesse scorte e ricette'].map((x,k)=>h('div',{class:'gd-st'}, h('b',{}, String(k+1)), h('span',{}, x)))),
+        gdNote('Le regole di sicurezza Firestore devono essere pubblicate (c\'è scritto nella guida di installazione). Senza accesso l\'app funziona, ma i dati restano solo su questo dispositivo.'),
+        h('button',{class:'btn tint', onclick:()=>{ closeSheet(); openFamily(); }}, 'Apri famiglia') ]; }},
+    {k:'Icona', t:'L\'icona sulla Home', lead:'Per aprire l\'app con un tocco la installi: diventa un\'icona vera, senza barra del browser.', vis(){
+      const tile = h('span',{class:'gd-ico'}); tile.innerHTML = BRAND_SVG;
+      const pl = GD_PLATFORMS[st.plat];
+      return [ h('div',{class:'gd-home'}, tile, h('div',{class:'gd-hx'}, h('b',{},'Ricettario'), h('span',{}, 'Colore: '+(THEMES.find(x=>x[0]===(LSX.get('rd-theme')||'azzurro'))||THEMES[0])[1]))),
+        h('div',{class:'gd-seg'}, Object.entries(GD_PLATFORMS).map(([k,v])=>h('button',{'aria-pressed':String(st.plat===k), onclick:()=>{ st.plat=k; drawSheet(); }}, v[0]))),
+        h('ol',{class:'gd-ol', key:st.plat}, pl.slice(1).map(x=>h('li',{}, x))),
+        gdNote('L\'icona prende il colore che hai scelto nel momento in cui installi. Per cambiarlo dopo, cancella l\'icona e reinstalla: i telefoni non permettono di ricolorarla da dentro l\'app.') ]; }},
+    {k:'Fine', t:'Pronto: prima settimana', lead:'Cinque piccole cose per iniziare. Si spuntano da sole quando le fai.', vis(){
+      const hasR = Object.keys(S.recipes).length>0, hasI = Object.keys(S.items).length>0, hasP = Object.keys(S.plan.week||{}).length>0, col = !!LSX.get('rd-theme') || !!LSX.get('rd-dark'), shop = (S.plan.extra||[]).length>0 || shoppingLines().length>0;
+      const L = [[hasR,'Aggiungi la prima ricetta','ricette'],[hasI,'Metti un prodotto in dispensa','scorte'],[hasP,'Pianifica un giorno nel menù','menu'],[shop,'Guarda la lista della spesa','spesa'],[col,'Scegli il tuo colore',null]];
+      const n = L.filter(x=>x[0]).length;
+      return [ h('div',{class:'gd-prog'}, h('i',{style:'width:'+(n*20)+'%'})), h('div',{class:'gd-todo'}, L.map(([ok,l,v])=>h('button',{class:'gd-td'+(ok?' done':''), onclick:()=>{ if (v){ closeSheet(); location.hash=v; } else { st.i = 7; drawSheet(); } }}, h('span',{class:'gd-ck'}, ok?icon('plus','sm'):null), h('span',{}, l)))),
+        h('div',{class:'gd-say'}, h('p',{}, n===5 ? 'Bravissimo, sai già usare tutto!' : n+' su 5 fatte. Puoi riaprire questa guida quando vuoi da Statistiche → Guida all\'uso.')) ]; }}
+  ];
+  openSheet({live:false, title:'Guida', cleanup:stop, build(){
+    const S_ = STEPS[st.i]; const last = st.i===STEPS.length-1;
+    const go = d => { stop(); st.i = Math.min(STEPS.length-1, Math.max(0, st.i+d)); drawSheet(); const sh = document.querySelector('.sheet'); if (sh) sh.scrollTop = 0; };
+    return [ navbar('Guida', lnk('Chiudi', ()=>{ LSX.set(GD_KEY,'1'); closeSheet(); render(); })),
+      h('div',{class:'gd-dots', role:'tablist', 'aria-label':'Passi'}, STEPS.map((x,k)=>h('button',{class:'gd-dot'+(k===st.i?' on':k<st.i?' past':''), role:'tab', 'aria-selected':String(k===st.i), 'aria-label':'Passo '+(k+1)+': '+x.k, onclick:()=>{ stop(); st.i=k; drawSheet(); }}))),
+      h('div',{class:'gd-step', key:'st'+st.i},
+        h('div',{class:'gd-kick'}, 'Passo '+(st.i+1)+' di '+STEPS.length+' · '+S_.k),
+        h('h2',{}, S_.t), h('p',{class:'gd-lead'}, S_.lead),
+        h('div',{class:'gd-vis'}, S_.vis())),
+      h('div',{class:'gd-nav'}, h('button',{class:'btn', disabled:st.i===0, onclick:()=>go(-1)}, 'Indietro'),
+        last ? h('button',{class:'btn fill', onclick:()=>{ LSX.set(GD_KEY,'1'); closeSheet(); render(); }}, 'Fine') : h('button',{class:'btn fill', onclick:()=>go(1)}, 'Avanti')) ];
+  }});
+}
 
 /* ---------- views ---------- */
 const main = document.getElementById('main');
