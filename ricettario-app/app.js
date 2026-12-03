@@ -239,7 +239,7 @@ function vMenu(){
   const off = S.wk || 0; const days = weekDays(off); const t = todayISO(); const w = S.plan.week || {};
   const fmtD = d => d.toLocaleDateString('it-IT',{day:'numeric', month:'short'});
   const n = days.reduce((a,d)=>a+MEALS.filter(([m])=>w[isoOf(d)] && w[isoOf(d)][m] && S.recipes[w[isoOf(d)][m].id]).length, 0);
-  const out = [ ltitle('Menù', h('button',{class:'circ', 'aria-label':'Riempi i pasti vuoti', title:'Riempi i pasti vuoti', onclick:autoFillWeek}, icon('sparkle','sm')), h('button',{class:'circ', 'aria-label':'Condividi il menù come immagine', title:'Condividi il menù come immagine', onclick:openMenuShare}, icon('share','sm'))), ...notes() ];
+  const out = [ ltitle('Menù', h('button',{class:'circ'+(VT()?' hot':''), 'aria-label':'Voto della famiglia', title:'Voto della famiglia', onclick:()=>openVote()}, thumbIcon()), h('button',{class:'circ', 'aria-label':'Riempi i pasti vuoti', title:'Riempi i pasti vuoti', onclick:autoFillWeek}, icon('sparkle','sm')), h('button',{class:'circ', 'aria-label':'Condividi il menù come immagine', title:'Condividi il menù come immagine', onclick:openMenuShare}, icon('share','sm'))), ...notes() ];
   out.push(h('div',{class:'wknav'},
     h('button',{class:'circ', 'aria-label':'Settimana prima', onclick:()=>{ S.wk = off-1; render(); }}, h('span',{style:'display:grid;transform:scaleX(-1)'}, icon('chev','sm'))),
     h('div',{class:'wkt'}, h('b',{}, off===0?'Questa settimana':off===1?'Prossima settimana':off===-1?'Settimana scorsa':'Settimana'), h('span',{}, fmtD(days[0])+' – '+fmtD(days[6])+' · '+n+(n===1?' pasto':' pasti'))),
@@ -535,7 +535,7 @@ function featureSettings(){
   return [ h('div',{class:'sec-h'}, h('b',{},'Aspetto e avvisi')),
     h('div',{class:'group'},
       appearanceExtra(),
-      h('div',{class:'cell colcell'}, h('span',{class:'grow'}, h('span',{class:'t'},'Colore dell\'app'), h('span',{class:'s'}, THEMES.find(x=>x[0]===cur)[1])),
+      h('div',{class:'cell colcell'}, h('span',{class:'grow'}, h('span',{class:'t'},'Colore dell\'app'), h('span',{class:'s'}, (THEMES.find(x=>x[0]===cur)||THEMES[0])[1])),
         h('div',{class:'swatches', role:'radiogroup', 'aria-label':'Colore dell\'app'}, THEMES.map(([k,l,c])=>h('button',{class:'sw', role:'radio', 'aria-checked':String(cur===k), 'aria-label':l, title:l, style:'--c:'+c, onclick:()=>{ LSX.set('rd-theme', k==='azzurro'?null:k); withTransition(()=>{ applyTheme(k); render(); }); vibe(8); }})))),
       h('button',{class:'cell', onclick:()=>openGuide(0)}, h('span',{class:'grow'}, h('span',{class:'t'},'Guida all\'uso'), h('span',{class:'s'},'Giro interattivo con prove da toccare')), icon('chev','chev')),
       h('button',{class:'cell', onclick:openSeasonBg}, h('span',{class:'grow'}, h('span',{class:'t'},'Sfondo di stagione'), h('span',{class:'s'}, (SEASONS.find(x=>x[0]===seasonPref())||SEASONS[0])[1])), icon('chev','chev')),
@@ -932,10 +932,17 @@ function familySettings(){
       : cell('Dispensa in famiglia', 'Condividi ricette, scorte e spesa con chi vive con te', openFamily)),
   ];
 }
+function rulesHelp(F, st){
+  if (!st.rules) return null;
+  const copyRules = () => { (navigator.clipboard ? navigator.clipboard.writeText(F.rulesText) : Promise.reject()).then(()=>toast('Regole copiate')).catch(()=>toast('Non riesco a copiare: apri il file firestore.rules')); };
+  return h('div',{class:'gd-say', style:'width:100%;box-sizing:border-box'}, h('b',{}, 'Come si risolve (1 minuto)'),
+    h('ol',{class:'gd-ol'}, h('li',{},'Tocca «Copia le regole».'), h('li',{},'Tocca «Apri Firebase»: si apre Firestore → Regole.'), h('li',{},'Seleziona tutto il testo, incolla e premi «Pubblica».'), h('li',{},'Torna qui e riprova a creare la famiglia.')),
+    h('div',{class:'gd-row'}, h('button',{class:'btn fill sm', onclick:copyRules}, 'Copia le regole'), h('a',{class:'btn tint sm', href:F.consoleUrl, target:'_blank', rel:'noopener'}, 'Apri Firebase')));
+}
 function openFamily(pre){
   const F = RD.family; const st = {busy:false, err:'', info:null, code: typeof pre==='string' ? pre : '', bring:true, confirm:false};
   if (F.code) F.info().then(i=>{ st.info = i; if (S.sheet && S.sheet.title==='Famiglia') drawSheet(); }).catch(()=>{});
-  const run = async fn => { st.busy = true; st.err = ''; drawSheet(); try { await fn(); } catch(e){ st.busy = false; st.err = (e && e.message) || 'Non ci sono riuscito. Controlla la connessione.'; drawSheet(); } };
+  const run = async fn => { st.busy = true; st.err = ''; drawSheet(); try { await fn(); } catch(e){ st.busy = false; st.err = (e && e.message) || 'Non ci sono riuscito. Controlla la connessione.'; st.rules = !!(e && e.code==='rules'); drawSheet(); } };
   const link = () => location.origin + location.pathname + '#famiglia=' + F.code;
   openSheet({live:true, title:'Famiglia', build(){
     if (F.code) return [ navbar('Famiglia', lnk('Chiudi', closeSheet)),
@@ -947,7 +954,7 @@ function openFamily(pre){
       h('div',{class:'sec-h'}, h('span',{},'Chi ne fa parte')),
       h('div',{class:'group'}, st.info ? st.info.members.map(m=>h('div',{class:'cell'}, h('span',{class:'ico', style:'--h:'+hueOf(m.email)}, m.email.charAt(0).toUpperCase()), h('span',{class:'grow t'}, m.email+(m.me?' (tu)':'')))) : h('div',{class:'cell'}, h('span',{class:'s'},'Carico…'))),
       h('div',{class:'sec-f'},'Chi vuole entrare: crea il suo account nell\'app, poi Statistiche → Famiglia → "Entra con un codice", oppure apre il link di invito.'),
-      st.err ? h('div',{class:'note', style:'margin:0'}, h('span',{}, st.err)) : null,
+      st.err ? h('div',{class:'note', style:'margin:0'}, h('span',{}, st.err)) : null, rulesHelp(F, st),
       st.confirm
         ? h('div',{class:'actions'}, h('button',{class:'btn', style:'flex:1', onclick:()=>{ st.confirm=false; drawSheet(); }},'Annulla'), h('button',{class:'btn red', style:'flex:1', disabled:st.busy, onclick:()=>run(()=>F.leave())}, st.busy?'Esco…':'Sì, esci'))
         : h('button',{class:'btn', style:'color:var(--red)', onclick:()=>{ st.confirm=true; drawSheet(); }},'Esci dalla famiglia'),
@@ -962,7 +969,7 @@ function openFamily(pre){
       h('div',{class:'sec-h'}, h('span',{},'Oppure')),
       h('button',{class:'btn', disabled:st.busy, onclick:()=>run(()=>F.create())}, icon('plus','sm'), 'Crea una famiglia con i miei dati'),
       h('div',{class:'sec-f'},'Copio ricette, scorte, spesa e storico nella famiglia, poi ti do un codice da mandare agli altri. I tuoi dati personali restano salvati: se esci dalla famiglia li ritrovi.'),
-      st.err ? h('div',{class:'note', style:'margin:0'}, h('span',{}, st.err)) : null ];
+      st.err ? h('div',{class:'note', style:'margin:0'}, h('span',{}, st.err)) : null, rulesHelp(F, st) ];
   }});
 }
 function familyFromHash(){
@@ -1195,7 +1202,7 @@ collectionChips = function(){
 function vOggi(){
   const hr = new Date().getHours(); const hello = hr<5 ? 'Buonanotte' : hr<12 ? 'Buongiorno' : hr<18 ? 'Buon pomeriggio' : 'Buonasera';
   const t = todayISO(); const day = (S.plan.week||{})[t] || {};
-  const out = [ ltitle(hello), ...notes(), guideCard() ];
+  const out = [ ltitle(hello), ...notes(), ...(guideSeen() ? [] : [guideCard()]), ...[voteCard(), backupCard()].filter(Boolean) ];
   const recipes = Object.keys(S.recipes).length, items = Object.values(S.items);
   if (!recipes && !items.length){
     out.push(emptyBox('pot','Benvenuto nel tuo Ricettario','Comincia dalle ricette o dalla dispensa: poi qui trovi ogni giorno cosa cucinare e cosa sta per scadere.', h('button',{class:'btn fill', onclick:()=>{ location.hash='ricette'; }},'Aggiungi una ricetta'), h('button',{class:'btn', onclick:()=>{ location.hash='scorte'; }},'Riempi la dispensa')));
@@ -1332,7 +1339,7 @@ const SEASONS = [['auto','Automatico','Cambia da solo con le stagioni'],['invern
 const seasonPref = () => LSX.get('rd-season') || 'auto';
 const seasonNow = () => { const m = new Date().getMonth(); return m===11||m<2 ? 'inverno' : m<5 ? 'primavera' : m<8 ? 'estate' : 'autunno'; };
 const seasonActive = () => { const p = seasonPref(); return p==='off' ? null : p==='auto' ? seasonNow() : p; };
-const BG = {cv:null, ctx:null, parts:[], raf:0, last:0, kind:null, sprites:{}, w:0, h:0, dpr:1};
+const BG = {ex:null, cv:null, ctx:null, parts:[], raf:0, last:0, kind:null, sprites:{}, w:0, h:0, dpr:1};
 function spriteFor(kind, i, dark){
   const key = kind+i+(dark?'d':'l'); if (BG.sprites[key]) return BG.sprites[key];
   const S2 = 96, c = document.createElement('canvas'); c.width = c.height = S2; const g = c.getContext('2d'); g.translate(S2/2, S2/2);
@@ -1373,15 +1380,59 @@ function bgSpawn(initial){
     return p; };
   BG.parts = [...Array(n)].map(()=>base()); BG.make = base;
 }
+const SEASON_DOT = {auto:'conic-gradient(#93c5fd,#fbcfe8,#fde68a,#fdba74,#93c5fd)', inverno:'linear-gradient(135deg,#e0f0ff,#7fb2f0)', primavera:'linear-gradient(135deg,#ffe4ee,#ff9dbb)', estate:'linear-gradient(135deg,#fff3b0,#ffa94d)', autunno:'linear-gradient(135deg,#ffc27a,#c8452a)', off:'linear-gradient(135deg,#e5e7eb,#9ca3af)'};
+function bgExtras(){
+  const w = BG.w, h = BG.h, k = BG.kind; BG.ex = {fl:[], po:[], bf:[]};
+  if (k==='estate') for (let i=0;i<14;i++) BG.ex.fl.push({x:Math.random()*w, y:h*(.3+Math.random()*.7), vx:0, vy:0, ph:Math.random()*6.28, s:14+Math.random()*14});
+  if (k==='primavera'){ for (let i=0;i<16;i++) BG.ex.po.push({x:Math.random()*w, y:Math.random()*h, ph:Math.random()*6.28, s:3+Math.random()*4, v:6+Math.random()*10});
+    for (let i=0;i<2;i++) BG.ex.bf.push({x:-60-i*w*.5, y:h*(.25+Math.random()*.5), ph:Math.random()*6.28, s:15+Math.random()*7, hue:i?'#FFB86B':'#FF9DBB', sp:28+Math.random()*14}); }
+}
+function drawButterfly(g, b, t, dark){
+  const flap = .25 + .75*Math.abs(Math.sin(t*8+b.ph)); g.save(); g.translate(b.x, b.y); g.rotate(Math.sin(t*1.7+b.ph)*.35 + .1);
+  g.globalAlpha = dark ? .85 : .8; g.fillStyle = b.hue;
+  for (const sgn of [-1,1]){ g.save(); g.scale(sgn*flap, 1);
+    g.beginPath(); g.ellipse(b.s*.55, -b.s*.3, b.s*.55, b.s*.75, -.5, 0, 7); g.fill();
+    g.fillStyle = 'rgba(255,255,255,.45)'; g.beginPath(); g.ellipse(b.s*.5, b.s*.5, b.s*.32, b.s*.46, .5, 0, 7); g.fill(); g.fillStyle = b.hue; g.restore(); }
+  g.fillStyle = dark ? '#3a2a30' : '#6b4a55'; g.beginPath(); g.ellipse(0,0,b.s*.07,b.s*.5,0,0,7); g.fill(); g.restore(); g.globalAlpha = 1;
+}
+function bgAtmos(g, t, dark, w, h){
+  const k = BG.kind;
+  if (k==='estate'){
+    const ox = w*.92, oy = -h*.06, R = Math.max(w,h)*(.62+.03*Math.sin(t/3));
+    const sg = g.createRadialGradient(ox,oy,0,ox,oy,R);
+    sg.addColorStop(0, dark?'rgba(255,205,120,.26)':'rgba(255,210,120,.5)'); sg.addColorStop(.4, dark?'rgba(255,170,80,.08)':'rgba(255,190,100,.16)'); sg.addColorStop(1,'rgba(255,190,100,0)'); g.fillStyle = sg; g.fillRect(0,0,w,h);
+    g.save(); g.translate(ox, oy); const L = Math.hypot(w,h)*1.1; const rg = g.createLinearGradient(0,0,L,0);
+    rg.addColorStop(0, dark?'rgba(255,215,140,.16)':'rgba(255,220,140,.3)'); rg.addColorStop(1,'rgba(255,220,140,0)'); g.fillStyle = rg;
+    for (let i=0;i<8;i++){ g.save(); g.rotate(1.62 + i*.17 + Math.sin(t*.2+i*1.3)*.035); const a = .035 + .02*Math.sin(t*.5+i); g.globalAlpha = .7 + .3*Math.sin(t*.5+i); g.beginPath(); g.moveTo(0,0); g.lineTo(L,-L*a); g.lineTo(L,L*a); g.closePath(); g.fill(); g.restore(); }
+    g.restore(); g.globalAlpha = 1;
+  } else if (k==='inverno'){
+    const month = new Date().getMonth(), day = new Date().getDate(); const lights = seasonPref()==='inverno' || month===11 || (month===0 && day<7);
+    if (dark){ for (let i=0;i<3;i++){ const y0 = h*(.12+i*.1); const ag = g.createLinearGradient(0,y0-h*.1,0,y0+h*.12); const c = ['120,255,200','110,170,255','190,130,255'][i];
+      ag.addColorStop(0,'rgba('+c+',0)'); ag.addColorStop(.5,'rgba('+c+','+(.07+.03*Math.sin(t*.3+i*2))+')'); ag.addColorStop(1,'rgba('+c+',0)'); g.fillStyle = ag; g.beginPath(); g.moveTo(0,y0);
+      for (let x=0;x<=w;x+=24) g.lineTo(x, y0 + Math.sin(x/w*5 + t*.25 + i*1.7)*h*.04); g.lineTo(w,y0+h*.2); g.lineTo(0,y0+h*.2); g.closePath(); g.fill(); } }
+    else { const fg = g.createLinearGradient(0,0,0,h*.4); fg.addColorStop(0,'rgba(170,205,245,.22)'); fg.addColorStop(1,'rgba(170,205,245,0)'); g.fillStyle = fg; g.fillRect(0,0,w,h*.4); }
+    if (lights){ const n = Math.max(8, Math.round(w/46)); const cols = ['255,214,120','255,150,150','150,220,255','170,240,170']; g.lineWidth = 1.2; g.strokeStyle = dark?'rgba(255,255,255,.14)':'rgba(60,90,140,.2)';
+      g.beginPath(); for (let i=0;i<=n;i++){ const x = i*w/n, y = 4 + Math.sin(i*Math.PI)*0 + 8*Math.abs(Math.sin(i/n*Math.PI*2.5)); i?g.lineTo(x,y):g.moveTo(x,y); } g.stroke();
+      for (let i=1;i<n;i++){ const x = i*w/n, y = 4 + 8*Math.abs(Math.sin(i/n*Math.PI*2.5)) + 4, c = cols[i%4], tw = .55 + .45*Math.sin(t*1.6 + i*1.9);
+        const lg = g.createRadialGradient(x,y,0,x,y,13); lg.addColorStop(0,'rgba('+c+','+(.95*tw)+')'); lg.addColorStop(.3,'rgba('+c+','+(.45*tw)+')'); lg.addColorStop(1,'rgba('+c+',0)'); g.fillStyle = lg; g.fillRect(x-13,y-13,26,26); } }
+  } else if (k==='primavera'){
+    const sg = g.createRadialGradient(w*.08,-h*.05,0,w*.08,-h*.05,Math.max(w,h)*.7); sg.addColorStop(0, dark?'rgba(255,170,200,.14)':'rgba(255,190,215,.34)'); sg.addColorStop(1,'rgba(255,190,215,0)'); g.fillStyle = sg; g.fillRect(0,0,w,h);
+    for (const p of BG.ex.po){ p.y -= p.v*.02; p.x += Math.sin(t*.7+p.ph)*.15; if (p.y < -10){ p.y = h+10; p.x = Math.random()*w; } const a = (.25+.75*Math.abs(Math.sin(t*1.4+p.ph)))*(dark?.8:.7); g.globalAlpha = a; g.strokeStyle = dark?'#fff3c4':'#f0b44c'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(p.x-p.s,p.y); g.lineTo(p.x+p.s,p.y); g.moveTo(p.x,p.y-p.s); g.lineTo(p.x,p.y+p.s); g.stroke(); }
+    g.globalAlpha = 1;
+  } else if (k==='autunno'){
+    const mg = g.createLinearGradient(0,h,0,h*.55); mg.addColorStop(0, dark?'rgba(230,130,50,.16)':'rgba(240,150,70,.26)'); mg.addColorStop(1,'rgba(240,150,70,0)'); g.fillStyle = mg; g.fillRect(0,h*.55,w,h*.45);
+    const ag = g.createRadialGradient(w*.1,-h*.05,0,w*.1,-h*.05,Math.max(w,h)*.6); ag.addColorStop(0, dark?'rgba(255,170,80,.12)':'rgba(255,190,100,.26)'); ag.addColorStop(1,'rgba(255,190,100,0)'); g.fillStyle = ag; g.fillRect(0,0,w,h);
+  }
+}
 function bgFrame(ts){
-  const g = BG.ctx; if (!g || !BG.kind) return; const dt = Math.min(.05, (ts-(BG.last||ts))/1000); BG.last = ts; const w = BG.w, h = BG.h;
+  const g = BG.ctx; if (!g || !BG.kind) return; const dt = Math.min(.05, (ts-(BG.last||ts))/1000); BG.last = ts; const w = BG.w, h = BG.h, t = ts/1000;
   const dark = isDarkNow(); g.clearRect(0,0,w,h);
-  if (BG.kind==='estate'){ const t = ts/1000; const sg = g.createRadialGradient(w*.88,-h*.04,0,w*.88,-h*.04,Math.max(w,h)*(.55+.03*Math.sin(t/3)));
-    sg.addColorStop(0, dark?'rgba(255,200,110,.22)':'rgba(255,205,110,.42)'); sg.addColorStop(.4, dark?'rgba(255,170,80,.07)':'rgba(255,190,100,.13)'); sg.addColorStop(1,'rgba(255,190,100,0)'); g.fillStyle = sg; g.fillRect(0,0,w,h); }
+  bgAtmos(g, t, dark, w, h);
+  const wind = (Math.sin(t/6)*12 + Math.sin(t/2.3)*5) * (BG.kind==='estate'?0:1);
   for (let i=0;i<BG.parts.length;i++){ const p = BG.parts[i]; p.ph += dt*(0.6+p.z*.8);
-    p.y += p.vy*dt; p.x += (p.vx + Math.sin(p.ph)*p.sw*.5)*dt; p.rot += p.vr*dt;
+    p.y += p.vy*dt; p.x += (p.vx + wind*(.3+p.z) + Math.sin(p.ph)*p.sw*.5)*dt; p.rot += (p.vr + wind*.01)*dt;
     if (BG.kind==='estate'){ if (p.y < -p.s) { BG.parts[i] = BG.make(); continue; } }
-    else if (p.y > h+50 || p.x > w+60 || p.x < -60){ const q = BG.make(); if (p.x > w+60) q.x = -20; BG.parts[i] = q; continue; }
+    else if (p.y > h+50 || p.x > w+60 || p.x < -60){ const q = BG.make(); if (p.x > w+60) q.x = -20; else if (p.x < -60) q.x = w+20; BG.parts[i] = q; continue; }
     const spr = spriteFor(BG.kind, p.spr, dark); let a = p.a;
     if (BG.kind==='estate') a *= .6 + .4*Math.sin(p.ph*1.3);
     g.globalAlpha = Math.max(0,Math.min(1,a)); g.save(); g.translate(p.x, p.y);
@@ -1389,6 +1440,11 @@ function bgFrame(ts){
     else if (BG.kind==='inverno') g.rotate(p.rot);
     g.drawImage(spr, -p.s/2, -p.s/2, p.s, p.s); g.restore(); }
   g.globalAlpha = 1;
+  if (BG.ex){
+    for (const f of BG.ex.fl){ f.vx += (Math.random()-.5)*30*dt; f.vy += (Math.random()-.5)*30*dt; f.vx *= .98; f.vy *= .98; f.x += f.vx*dt; f.y += f.vy*dt; if (f.x<-20) f.x=w+10; if (f.x>w+20) f.x=-10; if (f.y<h*.25) f.vy+=20*dt; if (f.y>h+10) f.y=h*.4;
+      const a = (.3+.7*Math.max(0,Math.sin(t*1.1+f.ph)))*(dark?1:.55); const rg = g.createRadialGradient(f.x,f.y,0,f.x,f.y,f.s); rg.addColorStop(0,'rgba(255,250,170,'+a+')'); rg.addColorStop(.25,'rgba(230,255,140,'+(a*.45)+')'); rg.addColorStop(1,'rgba(230,255,140,0)'); g.fillStyle = rg; g.fillRect(f.x-f.s,f.y-f.s,f.s*2,f.s*2); }
+    for (const b of BG.ex.bf){ b.x += b.sp*dt; b.y += Math.sin(t*1.3+b.ph)*18*dt; if (b.x > w+80){ b.x = -70; b.y = h*(.2+Math.random()*.55); } if (b.x > -40) drawButterfly(g, b, t, dark); }
+  }
   BG.raf = requestAnimationFrame(bgFrame);
 }
 const isDarkNow = () => { const t = document.documentElement.dataset.theme; return t==='dark' || (t!=='light' && matchMedia('(prefers-color-scheme: dark)').matches); };
@@ -1397,11 +1453,11 @@ function applySeason(){
   const kind = seasonActive(); cancelAnimationFrame(BG.raf); BG.raf = 0; BG.last = 0;
   if (!kind){ if (BG.cv) BG.cv.remove(); BG.cv = null; BG.ctx = null; BG.kind = null; document.documentElement.removeAttribute('data-season'); return; }
   if (!BG.cv){ BG.cv = document.createElement('canvas'); BG.cv.id = 'seasonCv'; BG.cv.setAttribute('aria-hidden','true'); document.body.append(BG.cv); BG.ctx = BG.cv.getContext('2d'); }
-  document.documentElement.dataset.season = kind; BG.kind = kind; BG.sprites = {}; bgSize(); bgSpawn(true);
+  document.documentElement.dataset.season = kind; BG.kind = kind; BG.sprites = {}; bgSize(); bgSpawn(true); bgExtras();
   if (matchMedia('(prefers-reduced-motion: reduce)').matches){ BG.parts.forEach(p=>{ p.vy=0; p.vx=0; p.vr=0; }); bgFrame(performance.now()); cancelAnimationFrame(BG.raf); BG.raf = 0; return; }
   if (!document.hidden) BG.raf = requestAnimationFrame(bgFrame);
 }
-addEventListener('resize', ()=>{ if (BG.cv){ bgSize(); bgSpawn(true); } });
+addEventListener('resize', ()=>{ if (BG.cv){ bgSize(); bgSpawn(true); bgExtras(); } });
 document.addEventListener('visibilitychange', ()=>{ if (!BG.kind) return; if (document.hidden){ cancelAnimationFrame(BG.raf); BG.raf = 0; } else if (!BG.raf && !matchMedia('(prefers-reduced-motion: reduce)').matches){ BG.last = 0; BG.raf = requestAnimationFrame(bgFrame); } });
 try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', ()=>{ BG.sprites = {}; }); } catch(e){}
 function openSeasonBg(){
@@ -1409,8 +1465,8 @@ function openSeasonBg(){
     const cur = seasonPref();
     return [ navbar('Sfondo di stagione', lnk('Fine', closeSheet)), h('div',{class:'sh-title'}, h('h2',{},'Sfondo di stagione')),
       h('div',{class:'group'}, SEASONS.map(([k,l,d])=>h('button',{class:'cell', role:'radio', 'aria-checked':String(cur===k), onclick:()=>{ LSX.set('rd-season', k==='auto'?null:k); BG.sprites = {}; applySeason(); drawSheet(); render(); }},
-        h('span',{class:'grow'}, h('span',{class:'t'}, l+(k==='auto'?' · ora '+seasonNow():'')), h('span',{class:'s'}, d)), cur===k?h('span',{class:'tag ok'},'Scelto'):null))),
-      h('div',{class:'sec-f'}, 'Dietro ai contenuti scende un leggero effetto stagionale. Si ferma da solo quando l\'app è in secondo piano e non parte se hai attivato "Riduci movimento" nel telefono.') ];
+        h('span',{class:'ssw', style:'background:'+SEASON_DOT[k]}), h('span',{class:'grow'}, h('span',{class:'t'}, l+(k==='auto'?' · ora '+seasonNow():'')), h('span',{class:'s'}, d)), cur===k?h('span',{class:'tag ok'},'Scelto'):null))),
+      h('div',{class:'sec-f'}, 'Un leggero effetto stagionale (neve e luci, petali e farfalle, sole e lucciole, foglie e vento). Si ferma da solo quando l\'app è in secondo piano e non parte se hai attivato "Riduci movimento" nel telefono.') ];
   }});
 }
 setTimeout(applySeason, 400);
@@ -1496,7 +1552,7 @@ function openGuide(start){
           onclick:()=>{ st.days[d] = k==null?0:(k+1)%GD_DISHES.length; vibe(8); drawSheet(); },
           oncontextmenu:e=>{ e.preventDefault(); delete st.days[d]; drawSheet(); }}, h('span',{class:'gd-dn'}, d), h('span',{class:'gd-dd'}, k!=null?GD_DISHES[k]:'+')); })),
         h('div',{class:'gd-say', key:'m'+n}, h('p',{}, n ? n+(n===1?' giorno pianificato':' giorni pianificati')+'. La schermata Oggi mostrerà il pasto di oggi, pronto da cucinare.' : 'Nessun giorno ancora. Anche "Riempi la settimana" lo fa da solo, usando prima ciò che sta per scadere.'))
-        , gdNote('Dal Menù puoi condividere la settimana come immagine con i colori della tua app.'), gdGo('Apri il menù','menu') ]; }},
+        , gdNote('Con la famiglia potete votare il menù prima di fissarlo (il pulsante con il pollice) e condividerlo come immagine.'), gdGo('Apri il menù','menu') ]; }},
     {k:'Cucina', t:'Cucina senza toccare lo schermo', lead:'Nella modalità cucina vedi un passaggio per volta, con timer e lettura ad alta voce. Prova un timer.', vis(){
       const C = 2*Math.PI*34, off = C*(1-st.tl/10);
       const ring = h('span',{class:'gd-ring'}); ring.innerHTML = '<svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="34" class="bg"/><circle id="gd-arc" cx="40" cy="40" r="34" class="arc" stroke-dasharray="'+C.toFixed(1)+'" stroke-dashoffset="'+(C-off).toFixed(1)+'"/></svg>';
@@ -1550,6 +1606,151 @@ function openGuide(start){
       h('div',{class:'gd-nav'}, h('button',{class:'btn', disabled:st.i===0, onclick:()=>go(-1)}, 'Indietro'),
         last ? h('button',{class:'btn fill', onclick:()=>{ LSX.set(GD_KEY,'1'); closeSheet(); render(); }}, 'Fine') : h('button',{class:'btn fill', onclick:()=>go(1)}, 'Avanti')) ];
   }});
+}
+
+/* ================= v1.5: voto del menù + backup completo ================= */
+function svgEl(html){ const s = document.createElement('span'); s.style.display = 'inline-grid'; s.innerHTML = html; return s; }
+const THUMB = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg>';
+const thumbIcon = down => { const e = svgEl(THUMB); if (down) e.style.transform = 'rotate(180deg)'; return e; };
+
+/* ---------- voto del menù ---------- */
+const VT = () => (S.plan && S.plan.vote && S.plan.vote.c) ? S.plan.vote : null;
+const slotKey = (iso, meal) => iso+'|'+meal;
+const voteStats = m => { let up = 0, down = 0; for (const v of Object.values(m||{})){ if (v>0) up++; else if (v<0) down++; } return {up, down, score:up-down}; };
+function voteWeekOff(v){ const d0 = weekDays(0)[0]; return Math.round((new Date(v.wk+'T12:00') - d0) / (7*864e5)); }
+function voteSet(fn){ const v = clone(VT() || {wk:isoOf(weekDays(S.wk||0)[0]), c:{}, n:{}}); v.n = v.n || {}; const em = (window.RD && RD.email && RD.email()) || ''; v.n[myRKey()] = em.includes('@') ? myRName() : 'Io'; fn(v); S.plan.vote = v; savePlan(); }
+function voteStart(off){ S.plan.vote = {wk:isoOf(weekDays(off)[0]), c:{}, n:{}}; savePlan(); }
+function voteToggle(slot, rid, val){ voteSet(v=>{ const m = (v.c[slot] = v.c[slot]||{}); const c = (m[rid] = m[rid]||{}); const k = myRKey(); if (c[k]===val) delete c[k]; else c[k] = val; }); }
+function voteAdd(slot, rid){ voteSet(v=>{ const m = (v.c[slot] = v.c[slot]||{}); if (!m[rid]) m[rid] = {[myRKey()]:1}; }); }
+function voteRemove(slot, rid){ voteSet(v=>{ if (v.c[slot]){ delete v.c[slot][rid]; if (!Object.keys(v.c[slot]).length) delete v.c[slot]; } }); }
+function voteRows(v){
+  const out = []; for (const [slot, cands] of Object.entries(v.c||{})){ const [iso, meal] = slot.split('|'); const list = Object.entries(cands).filter(([rid])=>S.recipes[rid]).map(([rid, votes], i)=>({rid, votes, i, ...voteStats(votes)}));
+    list.sort((a,b)=> b.score-a.score || b.up-a.up || a.i-b.i); out.push({slot, iso, meal, list}); }
+  return out;
+}
+function voteWinners(v){ return voteRows(v).filter(r=>r.list.length && r.list[0].score>0).map(r=>({iso:r.iso, meal:r.meal, rid:r.list[0].rid})); }
+function votePending(){ const v = VT(); if (!v) return 0; const t = todayISO(); const k = myRKey(); let n = 0;
+  for (const r of voteRows(v)){ if (r.iso < t) continue; for (const c of r.list) if (c.votes[k]==null) n++; } return n; }
+function voteCard(){
+  const v = VT(); if (!v) return null; const n = votePending(); if (!n) return null;
+  return h('div',{class:'gdcard'}, h('span',{class:'gdc-ic'}, thumbIcon()),
+    h('div',{class:'gdc-t'}, h('b',{},'Si vota il menù della settimana'), h('span',{}, 'Mancano '+n+(n===1?' tuo voto':' tuoi voti')+'. Poi si fissa il menù.')),
+    h('div',{class:'gdc-b'}, h('button',{class:'btn fill sm', onclick:()=>openVote()},'Vota ora')));
+}
+function pickCandidate(slot){
+  const [iso, meal] = slot.split('|'); const st = {q:''}; const v0 = VT();
+  const title = MEALS.find(x=>x[0]===meal)[1]+' · '+new Date(iso+'T12:00').toLocaleDateString('it-IT',{weekday:'long', day:'numeric'});
+  openSheet({live:true, title:'Proponi', build(){
+    const q = norm(st.q); const have = (v0 && VT() && VT().c[slot]) || {};
+    const list = rankRecipes().filter(x=>!have[x.id] && (!q || norm(x.r.name).includes(q) || (x.r.ingredients||[]).some(i=>norm(i.name).includes(q))));
+    return [ navbar('Proponi una ricetta', lnk('Indietro', ()=>openVote())),
+      h('div',{class:'sh-title'}, h('h2',{}, title), h('div',{class:'rmeta'}, h('span',{},'Verrà aggiunta alle proposte: poi si vota'))),
+      h('div',{class:'search'}, icon('search'), h('input',{type:'search', id:'vp-q', placeholder:'Cerca ricetta o ingrediente', value:st.q, oninput:e=>{ st.q=e.target.value; drawSheet(); }})),
+      list.length ? h('div',{class:'group withico'}, list.map(x=>h('button',{class:'cell', onclick:()=>{ voteAdd(slot, x.id); toast(x.r.name+' proposta'); openVote(); }},
+        h('span',{class:'ico', style:'--h:'+(HUE[x.r.category]??210)}, icon(CICON[x.r.category]||'fork','sm')),
+        h('span',{class:'grow'}, h('span',{class:'t'}, x.r.name), h('span',{class:'s'}, statusDot(x.st))), icon('chev','chev')))) : h('div',{class:'sec-f'},'Nessuna ricetta da proporre.') ];
+  }});
+}
+function askConfirm(title, msg, label, ok, red){
+  openSheet({live:false, title:'Conferma', build(){ return [ navbar('', lnk('Annulla', ()=>openVote())),
+    h('div',{class:'sh-title'}, h('h2',{}, title)), h('p',{style:'margin:0;color:var(--ink2)'}, msg),
+    h('div',{class:'actions'}, h('button',{class:'btn big', style:'flex:1', onclick:()=>openVote()},'Indietro'),
+      h('button',{class:'btn big fill', style:'flex:1'+(red?';background:var(--red)':''), onclick:ok}, label)) ]; }});
+}
+function openVote(){
+  const st = {};
+  openSheet({live:true, title:'Voto del menù', build(){
+    const v = VT(); const me = myRKey();
+    if (!v) return [ navbar('Voto del menù', lnk('Chiudi', closeSheet)),
+      h('div',{class:'sh-title'}, h('h2',{},'Decidete il menù insieme'), h('div',{class:'rmeta'}, h('span',{},'Si propongono alcune ricette per ogni pasto, tutti votano con il pollice, poi con un tocco si fissa il menù della settimana.'))),
+      h('div',{class:'gd-steps'}, ['Proponi 2-3 ricette per pranzo e cena','Ognuno vota: pollice su o giù','Fissa il menù: vincono le più votate'].map((x,k)=>h('div',{class:'gd-st'}, h('b',{}, String(k+1)), h('span',{}, x)))),
+      !Object.keys(S.recipes).length ? h('div',{class:'sec-f'},'Prima aggiungi qualche ricetta.') : h('div',{class:'actgrid'},
+        h('button',{class:'btn on', onclick:()=>{ voteStart(0); }}, 'Questa settimana'), h('button',{class:'btn', onclick:()=>{ voteStart(1); }}, 'Prossima settimana')),
+      h('div',{class:'sec-f'},'In famiglia ognuno vede le proposte e vota dal suo telefono, in tempo reale. Se due persone votano nello stesso istante, controlla che il tuo voto sia rimasto.') ];
+    const days = weekDays(voteWeekOff(v)); const t = todayISO(); const rows = voteRows(v); const bySlot = {}; for (const r of rows) bySlot[r.slot] = r;
+    const fmtD = d => d.toLocaleDateString('it-IT',{day:'numeric', month:'short'}); const names = v.n || {};
+    const nameOf = k => k===me ? 'Tu' : (names[k] || k);
+    const total = rows.reduce((a,r)=>a+r.list.length, 0), mine = rows.reduce((a,r)=>a+r.list.filter(c=>c.votes[me]!=null).length, 0);
+    const win = voteWinners(v); const week = S.plan.week || {};
+    const out = [ navbar('Voto del menù', lnk('Chiudi', closeSheet)),
+      h('div',{class:'sh-title'}, h('h2',{},'Voto del menù'), h('div',{class:'rmeta'}, h('span',{}, fmtD(days[0])+' – '+fmtD(days[6])+' · '+total+(total===1?' proposta':' proposte')+' · hai votato '+mine))) ];
+    for (const d of days){ const iso = isoOf(d); if (iso < t) continue;
+      out.push(h('section',{class:'vt-day'}, h('h3',{}, d.toLocaleDateString('it-IT',{weekday:'long', day:'numeric'})),
+        MEALS.map(([m, ml])=>{ const slot = slotKey(iso, m); const r = bySlot[slot]; const cur = week[iso] && week[iso][m] && S.recipes[week[iso][m].id];
+          return h('div',{class:'vt-slot'}, h('div',{class:'vt-sh'}, h('b',{}, ml), cur ? h('span',{class:'vt-cur'}, 'Ora: '+cur.name) : null,
+              h('button',{class:'btn tint sm', onclick:()=>pickCandidate(slot)}, icon('plus','sm'), 'Proponi')),
+            r && r.list.length ? r.list.map((c, i)=>{ const rec = S.recipes[c.rid]; const my = c.votes[me]; const ups = Object.entries(c.votes).filter(([,x])=>x>0).map(([k])=>nameOf(k));
+              return h('div',{class:'vt-c'+(i===0 && c.score>0?' lead':'')}, h('div',{class:'vt-n'}, h('b',{}, rec.name), h('span',{}, (c.score>0?'+':'')+c.score+(ups.length?' · '+ups.join(', '):'')+(c.down?' · '+c.down+(c.down===1?' contrario':' contrari'):''))),
+                h('div',{class:'vt-b'}, h('button',{class:'vt-btn up', 'aria-pressed':String(my===1), 'aria-label':'Mi piace '+rec.name, onclick:()=>voteToggle(slot, c.rid, 1)}, thumbIcon()),
+                  h('button',{class:'vt-btn down', 'aria-pressed':String(my===-1), 'aria-label':'Non mi piace '+rec.name, onclick:()=>voteToggle(slot, c.rid, -1)}, thumbIcon(true)),
+                  h('button',{class:'vt-x', 'aria-label':'Togli la proposta '+rec.name, onclick:()=>voteRemove(slot, c.rid)}, '×'))); })
+            : h('div',{class:'vt-empty'}, 'Nessuna proposta'));
+        })));
+    }
+    out.push(h('div',{class:'gd-nav'}, h('button',{class:'btn', onclick:()=>askConfirm('Annullare la votazione?','Le proposte e i voti vengono cancellati. Il menù resta com\'è.', 'Sì, annulla', ()=>{ delete S.plan.vote; savePlan(); closeSheet(); toast('Votazione annullata'); }, true)}, 'Annulla votazione'),
+      h('button',{class:'btn fill', disabled:!win.length, onclick:()=>askConfirm('Fissare il menù?', win.length+(win.length===1?' pasto entra':' pasti entrano')+' nel menù con la ricetta più votata. Sostituiscono i pasti già scelti per quegli slot.', 'Fissa il menù', ()=>{
+        const nw = clone(S.plan.week || {}); for (const w of win){ const rec = S.recipes[w.rid]; nw[w.iso] = {...(nw[w.iso]||{}), [w.meal]:{id:w.rid, servings:num(rec.servings)||2}}; }
+        const off = voteWeekOff(v); S.plan.week = nw; delete S.plan.vote; savePlan(); S.wk = off; closeSheet(); location.hash = 'menu'; render(); toast('Menù fissato: '+win.length+(win.length===1?' pasto':' pasti')); })}, win.length ? 'Fissa il menù ('+win.length+')' : 'Servono voti')));
+    return out;
+  }});
+}
+
+/* ---------- backup completo ---------- */
+const BK_KEYS = ['rd-theme','rd-dark','rd-season','rd-view-r','rd-view-p','rd-notify'];
+function lastBackupText(){ const t = LSX.get('rd-last-backup'); if (!t) return 'Mai fatto: consigliato ogni tanto'; const d = Math.floor((Date.now()-new Date(t))/864e5); return 'Ultimo backup: '+(d<=0?'oggi':d===1?'ieri':d+' giorni fa'); }
+function backupObject(){ const settings = {}; for (const k of BK_KEYS){ const v = LSX.get(k); if (v!=null) settings[k] = v; }
+  return {app:'ricettario-dispensa', version:2, at:new Date().toISOString(), items:S.items, recipes:S.recipes, plan:S.plan, log:S.log.slice(0,500), settings}; }
+function saveFile(name, data, okMsg){
+  if (!downloads){ toast('Da questa vista non posso salvare file: apri il Ricettario dal browser'); return Promise.resolve(false); }
+  return downloads.save({filename:name, data}).then(()=>{ toast(okMsg); return true; }).catch(e=>{ if (!e || e.code!=='declined') toast('Non sono riuscito a salvare il file'); return false; });
+}
+function backupV2(){ saveFile('ricettario-backup-'+todayISO()+'.json', JSON.stringify(backupObject(), null, 1), 'Backup salvato').then(ok=>{ if (ok){ LSX.set('rd-last-backup', new Date().toISOString()); render(); } }); }
+const csvCell = x => { const s = String(x==null?'':x); return /[;"\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s; };
+function exportItemsCSV(){
+  const rows = [['Prodotto','Quantità','Unità','Dove','Scadenza più vicina','Confezioni','Scorta minima']];
+  for (const it of Object.values(S.items).sort((a,b)=>a.name.localeCompare(b.name,'it'))){ const lots = it.lots||[]; rows.push([it.name, String(+total(it).toFixed(2)).replace('.',','), it.unit||'', it.place||'', nearest(lots)||'', lots.length, it.min||'']); }
+  saveFile('ricettario-scorte-'+todayISO()+'.csv', '﻿'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n'), 'Scorte esportate (si apre con Excel o Fogli)');
+}
+function exportRecipesText(){
+  const list = Object.values(S.recipes).sort((a,b)=>a.name.localeCompare(b.name,'it')); if (!list.length){ toast('Non ci sono ricette da esportare'); return; }
+  saveFile('ricettario-ricette-'+todayISO()+'.txt', list.map(r=>recipeText(r, num(r.servings)||2)).join('\n\n----------------------------------------\n\n'), list.length+(list.length===1?' ricetta esportata':' ricette esportate'));
+}
+async function restoreV2(file){
+  let o; try { o = JSON.parse(await file.text()); } catch(e){ toast('Questo file non è un backup valido'); return; }
+  if (!o || o.app!=='ricettario-dispensa' || typeof o.items!=='object' || typeof o.recipes!=='object'){ toast('Questo file non è un backup del Ricettario'); return; }
+  const ni = Object.keys(o.items||{}).length, nr = Object.keys(o.recipes||{}).length, nl = Array.isArray(o.log) ? o.log.length : 0, ns = o.settings ? Object.keys(o.settings).length : 0;
+  openSheet({live:false, title:'Ripristina', build(){ return [
+    navbar('Ripristina backup', lnk('Annulla', closeSheet)),
+    h('div',{class:'sh-title'}, h('h2',{},'Ripristinare il backup?'), h('div',{class:'rmeta'}, h('span',{}, 'Del '+(o.at?new Date(o.at).toLocaleDateString('it-IT',{day:'numeric',month:'long',year:'numeric'}):'—')))),
+    h('div',{class:'group'}, h('div',{class:'cell'}, h('span',{class:'grow'}, h('span',{class:'t'}, nr+(nr===1?' ricetta':' ricette')+' e '+ni+(ni===1?' prodotto':' prodotti')), h('span',{class:'s'}, (nl?nl+' voci del diario':'Nessun diario')+(ns?' · colori e preferenze':'')+(o.plan?' · menù e spesa':'')))),
+      h('div',{class:'cell'}, h('span',{class:'grow'}, h('span',{class:'s'},'Le voci uguali vengono sostituite con quelle del backup. Quello che hai adesso e non è nel backup resta dov\'è.')))),
+    h('button',{class:'btn fill big', onclick:()=>{
+      for (const [id,it] of Object.entries(o.items||{})) if (it && it.name) put('items', id, it);
+      for (const [id,r] of Object.entries(o.recipes||{})) if (r && r.name) put('recipes', id, r);
+      if (o.plan && typeof o.plan==='object'){ S.plan = {...o.plan, planned:o.plan.planned||[], extra:o.plan.extra||[], checked:o.plan.checked||{}, week:o.plan.week||{}}; savePlan(); }
+      if (Array.isArray(o.log)){ const have = new Set(S.log.map(e=>e.id)); const add = o.log.filter(e=>e && e.id && e.at && !have.has(e.id)).slice(0,500);
+        if (add.length){ S.log = [...add, ...S.log].sort((a,b)=>a.at<b.at?1:-1); if (!db) local(); else add.forEach(e=>{ const {id, ...rest} = e; db.collection('log').doc(id).set(rest).catch(()=>{}); }); } }
+      if (o.settings && typeof o.settings==='object'){ for (const k of BK_KEYS) if (k in o.settings) LSX.set(k, String(o.settings[k])); try { applyTheme(LSX.get('rd-theme')||'azzurro'); applyDark(LSX.get('rd-dark')||'auto'); applySeason(); } catch(e){} }
+      LSX.set('rd-last-backup', new Date().toISOString()); closeSheet(); render(); toast('Backup ripristinato'); }},'Ripristina'),
+  ]; }});
+}
+function dataSection(){
+  return [ h('div',{class:'sec-h'}, h('b',{},'I tuoi dati')),
+    h('div',{class:'group withico'},
+      h('button',{class:'cell', onclick:backupV2}, h('span',{class:'ico', style:'--h:208'}, icon('download','sm')), h('span',{class:'grow'}, h('span',{class:'t'},'Scarica un backup completo'), h('span',{class:'s'}, lastBackupText())), icon('chev','chev')),
+      h('input',{type:'file', accept:'.json,application/json', hidden:true, id:'bk-file', onchange:e=>{ const f=e.target.files&&e.target.files[0]; if (f) restoreV2(f); e.target.value=''; }}),
+      h('button',{class:'cell', onclick:()=>document.getElementById('bk-file').click()}, h('span',{class:'ico', style:'--h:190'}, icon('upload','sm')), h('span',{class:'grow'}, h('span',{class:'t'},'Ripristina da un backup'), h('span',{class:'s'},'Scegli un file salvato in precedenza')), icon('chev','chev')),
+      h('button',{class:'cell', onclick:exportItemsCSV}, h('span',{class:'ico', style:'--h:150'}, icon('box','sm')), h('span',{class:'grow'}, h('span',{class:'t'},'Esporta le scorte'), h('span',{class:'s'},'File CSV per Excel o Fogli Google')), icon('chev','chev')),
+      h('button',{class:'cell', onclick:exportRecipesText}, h('span',{class:'ico', style:'--h:30'}, icon('doc','sm')), h('span',{class:'grow'}, h('span',{class:'t'},'Esporta tutte le ricette'), h('span',{class:'s'},'Un file di testo leggibile ovunque')), icon('chev','chev'))),
+    h('div',{class:'sec-f'},'Il backup contiene ricette, scorte, menù, spesa, diario, colori e preferenze. Non contiene la password né la chiave segreta dell\'AI.') ];
+}
+function backupCard(){
+  const n = Object.keys(S.items).length + Object.keys(S.recipes).length; if (n < 8) return null;
+  const last = LSX.get('rd-last-backup'); const sn = LSX.get('rd-bk-snooze');
+  if (last && Date.now()-new Date(last) < 30*864e5) return null; if (sn && Date.now()-new Date(sn) < 7*864e5) return null;
+  return h('div',{class:'gdcard'}, h('span',{class:'gdc-ic'}, icon('download')),
+    h('div',{class:'gdc-t'}, h('b',{},'Un backup ogni tanto'), h('span',{}, last ? lastBackupText()+'. Salva una copia dei tuoi dati.' : 'Non hai ancora una copia dei tuoi dati. Ci vuole un tocco.')),
+    h('div',{class:'gdc-b'}, h('button',{class:'btn fill sm', onclick:backupV2},'Scarica ora'), h('button',{class:'btn plain sm', onclick:()=>{ LSX.set('rd-bk-snooze', new Date().toISOString()); render(); }},'Tra una settimana')));
 }
 
 /* ---------- views ---------- */
@@ -1742,11 +1943,7 @@ function vStats(){
       h('span',{class:'grow'}, h('span',{class:'t'}, installState==='installed'?'Installata su questo dispositivo':'Installa come app'), h('span',{class:'s'}, installState==='installed'?'La trovi tra le tue app, con la sua icona':'Finestra e icona tutte sue, si apre come un\'app normale')),
       installState==='installed' ? h('span',{class:'tag ok'},'Fatto') : icon('chev','chev'))));
   }
-  out.push(h('div',{class:'sec-h'}, h('b',{},'I tuoi dati')));
-  out.push(h('div',{class:'group withico'},
-    h('button',{class:'cell', onclick:backup}, h('span',{class:'ico', style:'--h:208'}, icon('download','sm')), h('span',{class:'grow'}, h('span',{class:'t'},'Scarica un backup'), h('span',{class:'s'}, downloads?'Ricette, scorte e spesa in un file da conservare':'Non disponibile in questa vista')), icon('chev','chev')),
-    h('input',{type:'file', accept:'.json,application/json', hidden:true, id:'bk-file', onchange:e=>{ const f=e.target.files&&e.target.files[0]; if (f) restore(f); e.target.value=''; }}),
-    h('button',{class:'cell', onclick:()=>document.getElementById('bk-file').click()}, h('span',{class:'ico', style:'--h:190'}, icon('upload','sm')), h('span',{class:'grow'}, h('span',{class:'t'},'Ripristina da un backup'), h('span',{class:'s'},'Scegli un file salvato in precedenza')), icon('chev','chev'))));
+  out.push(...dataSection());
   out.push(...featureSettings(), ...familySettings(), ...settingsSection());
   out.push(h('div',{class:'sec-f'}, 'Totale da quando usi l\'app: '+cooks.length+(cooks.length===1?' piatto cucinato, ':' piatti cucinati, ')+waste.length+(waste.length===1?' prodotto buttato.':' prodotti buttati.')));
   return out;

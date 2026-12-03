@@ -3,7 +3,7 @@
    (Firestore for data, Gemini for optional AI, Web Speech for voice, files for downloads) and loads app.js. */
 import { firebaseConfig } from './config.js';
 
-const VERSION = '1.4.1';
+const VERSION = '1.5.0';
 const FB_VERSIONS = ['13.4.0', '13.2.0']; // 13.4.0 is the version Firebase's own console gives
 let FB = 'https://www.gstatic.com/firebasejs/' + FB_VERSIONS[0] + '/';
 const $ = s => document.querySelector(s);
@@ -113,7 +113,7 @@ function makeFamily(F, fs, uid, email, hid){
   const ALPH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const newCode = () => { const a = crypto.getRandomValues(new Uint8Array(10)); return [...a].map(x => ALPH[x % ALPH.length]).join(''); };
   const meta = () => F.doc(fs, 'users', uid, 'meta', 'family');
-  const perm = e => { const c = String(e && e.code || ''); if (c.includes('permission')) throw { code: 'rules', message: 'Firebase ha rifiutato: aggiorna le regole (Firestore → Regole) con quelle nuove.' }; throw e; };
+  const perm = (e, step) => { const c = String(e && e.code || ''); if (c.includes('permission')) throw { code: 'rules', message: 'Firebase ha rifiutato' + (step ? ' il passaggio «' + step + '»' : '') + ': le regole di Firestore non sono ancora quelle nuove.' }; throw e; };
   async function copy(from, to, cols){
     for (const c of cols){
       const snap = await F.getDocs(F.collection(fs, ...from, c)); const docs = snap.docs;
@@ -122,19 +122,43 @@ function makeFamily(F, fs, uid, email, hid){
   }
   const done = h => { LS.set('rd-fam-' + uid, h); location.reload(); };
   return {
-    available: true, code: hid, me: uid,
+    available: true, code: hid, me: uid, rulesText: `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Ogni persona può leggere e scrivere solo i propri dati.
+    match /users/{uid}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // Dispensa in famiglia: il codice della famiglia è la "chiave" per entrare.
+    match /households/{hid} {
+      allow get: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.members == [request.auth.uid];
+      allow update: if request.auth != null && (
+        request.auth.uid in resource.data.members ||
+        (request.resource.data.members == resource.data.members.concat([request.auth.uid]) &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'names'])));
+    }
+    // Ricette, scorte e spesa della famiglia: solo per chi ne fa parte.
+    match /households/{hid}/{document=**} {
+      allow read, write: if request.auth != null &&
+        request.auth.uid in get(/databases/$(database)/documents/households/$(hid)).data.members;
+    }
+  }
+}
+`, consoleUrl: 'https://console.firebase.google.com/project/' + firebaseConfig.projectId + '/firestore/rules',
     async info(){
       if (!hid) return null;
       const s = await F.getDoc(F.doc(fs, 'households', hid)); if (!s.exists()) return null; const d = s.data();
       return { code: hid, owner: d.owner, members: (d.members || []).map(u => ({ uid: u, email: (d.names || {})[u] || 'Account', me: u === uid })) };
     },
     async create(){
-      const h = newCode();
+      const h = newCode(); let step = 'creo la famiglia';
       try {
         await F.setDoc(F.doc(fs, 'households', h), { members: [uid], names: { [uid]: email }, owner: uid, created: new Date().toISOString() });
-        await copy(['users', uid], ['households', h], ['items', 'recipes', 'lists', 'log']);
-        await F.setDoc(meta(), { hid: h });
-      } catch(e){ perm(e); }
+        step = 'copio i tuoi dati'; await copy(['users', uid], ['households', h], ['items', 'recipes', 'lists', 'log']);
+        step = 'salvo la tua iscrizione'; await F.setDoc(meta(), { hid: h });
+      } catch(e){ perm(e, step); }
       done(h);
     },
     async join(code, bringRecipes){
@@ -146,7 +170,7 @@ function makeFamily(F, fs, uid, email, hid){
         if (!(s.data().members || []).includes(uid)) await F.updateDoc(ref, { members: F.arrayUnion(uid), ['names.' + uid]: email });
         if (bringRecipes) await copy(['users', uid], ['households', h], ['recipes']);
         await F.setDoc(meta(), { hid: h });
-      } catch(e){ if (e && e.code === 'bad') throw e; perm(e); }
+      } catch(e){ if (e && e.code === 'bad') throw e; perm(e, 'entro nella famiglia'); }
       done(h);
     },
     async leave(){
@@ -247,7 +271,7 @@ function makeDictation(){
 
 const downloadsAdapter = {
   async save({ filename, data }){
-    const type = /\.json$/i.test(filename) ? 'application/json' : 'text/plain';
+    const type = /\.json$/i.test(filename) ? 'application/json' : /\.csv$/i.test(filename) ? 'text/csv' : 'text/plain';
     const blob = data instanceof Blob ? data : new Blob([data], { type: type + ';charset=utf-8' });
     const mobile = isIOS || /android/i.test(navigator.userAgent);
     if (mobile && navigator.canShare){

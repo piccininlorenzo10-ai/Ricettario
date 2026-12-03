@@ -663,6 +663,7 @@ body:before{content:"";position:fixed;inset:-10%;z-index:-1;pointer-events:none;
 
 /* ---- v1.4 ---- */
 #seasonCv{opacity:.85;position:fixed;inset:0;width:100%;height:100%;z-index:3;pointer-events:none}
+.ssw{width:36px;height:36px;border-radius:12px;flex:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)}
 /* guida */
 .gdcard{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;align-items:center;background:linear-gradient(135deg,color-mix(in srgb,var(--b1) 22%,var(--surface)),color-mix(in srgb,var(--b2) 16%,var(--surface)));border-radius:22px;padding:14px;margin:0 0 4px}
 .gdc-ic{width:42px;height:42px;border-radius:14px;background:var(--surface);display:grid;place-items:center;color:var(--accent)} .gdc-t{display:grid;gap:2px;min-width:0} .gdc-t span{font-size:.88rem;color:var(--ink2)} .gdc-b{grid-column:1/-1;display:flex;gap:8px}
@@ -750,5 +751,15 @@ body:before{content:"";position:fixed;inset:-10%;z-index:-1;pointer-events:none;
 </div></div>
 <noscript><p style="padding:24px;font-family:sans-serif">Per usare l'app attiva JavaScript.</p></noscript>
 <script type="module" src="boot.js"></script>
+<style>
+.circ.hot{position:relative} .circ.hot:after{content:"";position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--surface)}
+.vt-day{display:grid;gap:8px;margin-top:10px} .vt-day h3{margin:8px 0 0;font-size:1.05rem;text-transform:capitalize}
+.vt-slot{background:var(--fill2);border-radius:18px;padding:10px;display:grid;gap:8px;min-width:0} .vt-sh{display:flex;align-items:center;gap:8px;flex-wrap:wrap} .vt-sh b{flex:1;min-width:60px} .vt-cur{flex-basis:100%;order:3;font-size:.78rem;color:var(--ink2)}
+.vt-c{display:flex;align-items:center;gap:8px;background:var(--surface);border-radius:14px;padding:8px 8px 8px 12px;min-width:0;box-shadow:0 2px 8px rgba(0,0,0,.05);transition:box-shadow .3s,transform .2s} .vt-c.lead{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 70%,transparent),0 6px 18px rgba(0,0,0,.08)}
+.vt-n{display:grid;gap:2px;flex:1;min-width:0} .vt-n b{overflow-wrap:anywhere} .vt-n span{font-size:.78rem;color:var(--ink2)}
+.vt-b{display:flex;gap:4px;align-items:center;flex:none} .vt-btn{width:40px;height:40px;border-radius:12px;border:0;background:var(--fill2);color:var(--ink2);display:grid;place-items:center;transition:all .2s cubic-bezier(.3,1.5,.5,1)} .vt-btn:active{transform:scale(.88)}
+.vt-btn.up[aria-pressed=true]{background:var(--accent);color:#fff;transform:scale(1.08)} .vt-btn.down[aria-pressed=true]{background:#d9534f;color:#fff;transform:scale(1.08)}
+.vt-x{width:28px;height:40px;border:0;background:none;color:var(--ink2);font-size:1.3rem} .vt-empty{font-size:.85rem;color:var(--ink2);padding:2px 4px}
+</style>
 </body>
 </html>
