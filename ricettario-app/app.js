@@ -2910,6 +2910,7 @@ const BRAND_SVG = '<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGrad
 let splash = null;
 function greet(){ const x=new Date().getHours(); return x<6?'Buonanotte':x<13?'Buongiorno':x<18?'Buon pomeriggio':'Buonasera'; }
 function showSplash(){
+  try { const t = +localStorage.getItem('rd-splash-t')||0; if (Date.now()-t < 4*3600e3) return; localStorage.setItem('rd-splash-t', String(Date.now())); } catch(e){}
   const logo = h('span',{class:'logo'}); logo.innerHTML = BRAND_SVG;
   const bubs = [[14,8,90,0],[78,14,60,2],[8,70,120,4],[82,72,80,1],[48,90,50,3],[60,4,40,5]].map(([x,y,s,d])=>h('span',{class:'bub', style:'left:'+x+'%;top:'+y+'%;width:'+s+'px;height:'+s+'px;animation-delay:-'+d+'s'}));
   splash = h('div',{class:'splash', role:'dialog', 'aria-modal':'true', 'aria-label':'Benvenuto'}, bubs,

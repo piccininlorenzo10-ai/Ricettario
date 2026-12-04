@@ -1048,6 +1048,19 @@ html:root:root:root{--accent-soft:color-mix(in srgb,var(--accent) 16%,var(--surf
 .tabbar{background:color-mix(in srgb,var(--accent) 6%,var(--surface))}
 .widget .ico,.rcard .ico{background:var(--accent-soft)}
 .sby{display:block;font-size:0.75rem;color:var(--accent);font-weight:500;margin-top:2px}
+
+/* ---------- v1.6.3: correzioni dopo l'uso reale ---------- */
+#seasonCv{z-index:-1}
+.note.warn{background:#FFF3DC;color:#7A4300;border:1px solid #F0D29A}
+@media (prefers-color-scheme:dark){ html:root:not([data-theme="light"]) .note.warn{background:#3A2C12;color:#FFD08A;border-color:#5C4720} }
+html[data-theme="dark"] .note.warn{background:#3A2C12;color:#FFD08A;border-color:#5C4720}
+.splash .go{background:var(--accent);box-shadow:none;border-radius:var(--r-m);min-height:48px}
+.splash .go:focus{outline:none}
+.splash .go:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.splash .card{border-radius:var(--r-l,20px)}
+@media (min-width:900px){ .fab{right:calc(max(24px,(100vw - 288px - 1184px)/2) + 16px);bottom:24px} }
+html[data-season] body,html[data-season]:not([data-theme="light"]) body,html[data-theme="dark"][data-season] body{background:transparent!important}
+.splash .go:focus-visible{outline:2px solid var(--ink);outline-offset:3px;box-shadow:none!important}
 </style>
 </body>
 </html>
