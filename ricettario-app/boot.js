@@ -3,7 +3,7 @@
    (Firestore for data, Gemini for optional AI, Web Speech for voice, files for downloads) and loads app.js. */
 import { firebaseConfig } from './config.js';
 
-const VERSION = '1.6.4';
+const VERSION = '1.7.0';
 const FB_VERSIONS = ['13.4.0', '13.2.0']; // 13.4.0 is the version Firebase's own console gives
 let FB = 'https://www.gstatic.com/firebasejs/' + FB_VERSIONS[0] + '/';
 const $ = s => document.querySelector(s);

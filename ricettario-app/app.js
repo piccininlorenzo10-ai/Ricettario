@@ -455,7 +455,7 @@ function journalBlock(id, r){
       h('button',{class:'btn sm plain red', 'aria-label':'Elimina questa nota', onclick:()=>{ const c = clone(r); c.journal = j.filter((_,i)=>i!==k); put('recipes', id, c); }}, icon('trash','sm')))),
     h('button',{class:'cell', style:'color:var(--accent);font-weight:600', onclick:()=>openJournal(id)}, icon('plus','sm'), j.length?'Aggiungi una nota':'Scrivi com\'è venuto: voto, note e foto')));
   out.push(h('div',{class:'group', style:'margin-top:10px'}, h('button',{class:'cell', style:'color:var(--accent);font-weight:600', onclick:()=>pickDayFor(id)}, icon('cal','sm'), 'Metti nel menù della settimana'),
-    h('button',{class:'cell', onclick:()=>openCollections(id)}, h('span',{style:'color:var(--accent);display:grid'}, icon('star','sm')), h('span',{class:'grow'}, h('span',{class:'t', style:'color:var(--accent);font-weight:600'},'Raccolte'), (r.cols||[]).length?h('span',{class:'s'}, r.cols.join(', ')):null)),
+    h('button',{class:'cell', onclick:()=>openCollections(id)}, h('span',{style:'color:var(--accent);display:grid'}, icon('star','sm')), h('span',{class:'grow'}, h('span',{class:'t', style:'color:var(--accent);font-weight:600'},'Cartelle'), (r.cols||[]).length?h('span',{class:'s'}, r.cols.join(', ')):null)),
     h('button',{class:'cell', style:'color:var(--accent);font-weight:600', onclick:openConverter}, icon('list','sm'), 'Converti misure (tazze, once…)')));
   return out;
 }
@@ -1214,7 +1214,7 @@ collectionChips = function(){
 function vOggi(){
   const hr = new Date().getHours(); const hello = hr<5 ? 'Buonanotte' : hr<12 ? 'Buongiorno' : hr<18 ? 'Buon pomeriggio' : 'Buonasera';
   const t = todayISO(); const day = (S.plan.week||{})[t] || {};
-  const out = [ ltitle(hello), ...notes(), ...(guideSeen() ? [] : [guideCard()]), ...[voteCard(), backupCard()].filter(Boolean) ];
+  const out = [ ltitle(hello, h('button',{class:'circ', 'aria-label':'Timer', title:'Timer', onclick:()=>openTimers()}, icon('timer','sm'))), ...notes(), timerCard(), ...(guideSeen() ? [] : [guideCard()]), ...[voteCard(), backupCard()].filter(Boolean) ];
   const recipes = Object.keys(S.recipes).length, items = Object.values(S.items);
   if (!recipes && !items.length){
     out.push(emptyBox('pot','Benvenuto nel tuo Ricettario','Comincia dalle ricette o dalla dispensa: poi qui trovi ogni giorno cosa cucinare e cosa sta per scadere.', h('button',{class:'btn fill', onclick:()=>{ location.hash='ricette'; }},'Aggiungi una ricetta'), h('button',{class:'btn', onclick:()=>{ location.hash='scorte'; }},'Riempi la dispensa')));
@@ -1765,6 +1765,233 @@ function backupCard(){
     h('div',{class:'gdc-b'}, h('button',{class:'btn fill sm', onclick:backupV2},'Scarica ora'), h('button',{class:'btn plain sm', onclick:()=>{ LSX.set('rd-bk-snooze', new Date().toISOString()); render(); }},'Tra una settimana')));
 }
 
+/* ---------- v1.7: timer multipli con suoneria, cartelle ---------- */
+ICONS.folder = '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>';
+ICONS.bellring = '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0M3 9a9 9 0 0 1 3-5M21 9a9 9 0 0 0-3-5"/>';
+
+/* ---- suoni ---- */
+const SOUNDS = [['campanello','Campanello'],['dolce','Dolce'],['allarme','Allarme forte']];
+const soundPref = () => { const v = LSX.get('rd-sound'); return SOUNDS.some(s=>s[0]===v) ? v : 'campanello'; };
+function tone(freq, at, dur, type, vol){
+  try {
+    actx = actx || new (window.AudioContext||window.webkitAudioContext)(); if (actx.state==='suspended') actx.resume();
+    const o = actx.createOscillator(), g = actx.createGain(), t0 = actx.currentTime + at;
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0+.02); g.gain.exponentialRampToValueAtTime(.0001, t0+dur);
+    o.connect(g).connect(actx.destination); o.start(t0); o.stop(t0+dur+.05);
+  } catch(e){}
+}
+function playSound(kind){
+  if (kind==='dolce'){ tone(523,0,.5,'sine',.3); tone(659,.22,.5,'sine',.3); tone(784,.44,.8,'sine',.3); }
+  else if (kind==='allarme'){ for (let i=0;i<4;i++){ tone(i%2?988:740, i*.18, .16, 'square', .22); } }
+  else { tone(1320,0,.9,'sine',.3); tone(880,.02,1.1,'sine',.3); tone(1320,.55,.9,'sine',.22); }
+}
+document.addEventListener('pointerdown', ()=>{ try { actx = actx || new (window.AudioContext||window.webkitAudioContext)(); if (actx.state==='suspended') actx.resume(); } catch(e){} }, {passive:true});
+
+/* ---- timer: dati, salvataggio, suoneria ---- */
+function saveTimers(){ LSX.set('rd-timers', TIMERS.length ? JSON.stringify(TIMERS.map(t=>({id:t.id,label:t.label,end:t.end,done:t.done,paused:t.paused,left:t.left,total:t.total||0,ringing:false}))) : null); }
+(function restoreTimers(){
+  try {
+    const a = JSON.parse(LSX.get('rd-timers')||'[]'); if (!Array.isArray(a)) return;
+    for (const t of a.slice(0,12)){ if (!t || !t.id) continue; const x = {id:String(t.id), label:String(t.label||'Timer').slice(0,60), end:+t.end||0, done:!!t.done, paused:!!t.paused, left:+t.left||0, total:+t.total||0};
+      if (!x.done && !x.paused && x.end <= Date.now()){ x.done = true; x.ringing = true; x.ringStart = Date.now(); }
+      TIMERS.push(x); }
+  } catch(e){}
+})();
+let ringIv = null;
+function ringNow(){
+  const now = Date.now();
+  for (const t of TIMERS) if (t.ringing && now - (t.ringStart||now) > 120000) t.ringing = false;
+  if (!TIMERS.some(t=>t.ringing)){ ringSync(); return; }
+  playSound(soundPref()); vibe([400,150,400,150,400]);
+}
+function ringSync(){
+  const any = TIMERS.some(t=>t.ringing);
+  if (any && !ringIv){ ringNow(); ringIv = setInterval(ringNow, 2400); }
+  if (!any && ringIv){ clearInterval(ringIv); ringIv = null; }
+  drawAlarm();
+}
+function drawAlarm(){
+  let root = document.getElementById('alarmRoot');
+  if (!root){ root = document.createElement('div'); root.id = 'alarmRoot'; document.body.append(root); }
+  const rs = TIMERS.filter(t=>t.ringing);
+  root.replaceChildren(...rs.map(t=>h('div',{class:'alarm', role:'alertdialog', 'aria-label':'Timer finito: '+t.label},
+    h('span',{class:'al-ic'}, icon('bellring')),
+    h('div',{class:'al-tx'}, h('b',{}, t.label), h('span',{}, 'Il tempo è scaduto')),
+    h('button',{class:'btn', onclick:()=>{ t.done = false; t.ringing = false; t.end = Date.now()+5*60000; t.total = 300000; saveTimers(); ringSync(); drawTimerDock(); }}, '+5 min'),
+    h('button',{class:'btn fill', onclick:()=>{ clearTimer(t); }}, 'Ferma'))));
+}
+function clearTimer(t){ const i = TIMERS.indexOf(t); if (i>=0) TIMERS.splice(i,1); cancelSched(t); saveTimers(); ringSync(); if (cookState) drawCook(); drawTimerDock(); if (S.sheet && S.sheet.kind==='timers') drawSheet(); if (S.view==='oggi') render(); }
+
+/* ---- notifiche di sistema (anche a schermo spento, se il telefono lo permette) ---- */
+async function schedNotif(t){
+  try {
+    if (!('TimestampTrigger' in window) || !window.Notification || Notification.permission!=='granted') return;
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (!reg) return;
+    await reg.showNotification('Timer finito', {tag:'rd-timer-'+t.id, body:t.label, icon:'icons/icon-192.png', badge:'icons/icon-192.png', requireInteraction:true, vibrate:[400,150,400,150,400], showTrigger:new TimestampTrigger(t.end), data:{url:location.pathname}});
+  } catch(e){}
+}
+async function cancelSched(t){
+  try { const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (!reg) return; const ns = await reg.getNotifications({tag:'rd-timer-'+t.id, includeTriggered:true}); ns.forEach(n=>n.close()); } catch(e){}
+}
+async function notifyTimer(t){
+  try {
+    if (!window.Notification || Notification.permission!=='granted') return;
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    const opt = {body:t.label+' è pronto', tag:'rd-timer-'+t.id, icon:'icons/icon-192.png', badge:'icons/icon-192.png', renotify:true, requireInteraction:true, vibrate:[400,150,400,150,400], silent:false, data:{url:location.pathname}};
+    if (reg) await reg.showNotification('Timer finito', opt); else new Notification('Timer finito', opt);
+  } catch(e){}
+}
+
+/* ---- funzioni dei timer (sostituiscono quelle di base) ---- */
+function addTimer(label, mins){
+  const ms = Math.max(1000, Math.round(mins*60000)); const t = {id:uid(), label:String(label||'Timer').slice(0,60), end:Date.now()+ms, done:false, paused:false, left:0, total:ms};
+  TIMERS.push(t);
+  try { actx = actx || new (window.AudioContext||window.webkitAudioContext)(); if (actx.state==='suspended') actx.resume(); } catch(e){}
+  try { if (window.Notification && Notification.permission==='default') Notification.requestPermission(); } catch(e){}
+  saveTimers(); schedNotif(t); vibe(10);
+  if (cookState) drawCook(); drawTimerDock(); if (S.view==='oggi' && !S.sheet) render();
+  return t;
+}
+function timerDone(t){
+  t.ringing = true; t.ringStart = Date.now(); saveTimers(); toast('Timer finito: '+t.label);
+  if (document.hidden) notifyTimer(t);
+  ringSync();
+}
+function timerChip(t){
+  const redraw = () => { saveTimers(); if (cookState) drawCook(); drawTimerDock(); if (S.sheet && S.sheet.kind==='timers') drawSheet(); };
+  return h('div',{class:'timer'+(t.done?' ring':'')+(t.paused?' paused':''), 'data-timer':t.id},
+    icon('timer','sm'), h('span',{class:'tl'}, t.label), h('b',{}, t.done?'Fatto!':fmtLeft(timerLeft(t))),
+    t.done ? null : h('button',{class:'tb', 'aria-label':(t.paused?'Riprendi ':'Pausa ')+t.label, onclick:()=>{ if (t.paused){ t.end = Date.now()+t.left; t.paused=false; schedNotif(t); } else { t.left = t.end-Date.now(); t.paused=true; cancelSched(t); } redraw(); }}, t.paused?'▶':'❚❚'),
+    t.done ? null : h('button',{class:'tb', 'aria-label':'Un minuto in più a '+t.label, onclick:()=>{ if (t.paused) t.left += 60000; else { t.end += 60000; schedNotif(t); } saveTimers(); updateTimers(); }}, '+1'),
+    h('button',{class:'tb', 'aria-label':'Togli il timer '+t.label, onclick:()=>{ clearTimer(t); }}, '×'));
+}
+function drawTimerDock(){
+  let dock = document.getElementById('timerDock');
+  if (!dock){ dock = document.createElement('div'); dock.id = 'timerDock'; dock.className = 'tdock'; document.body.append(dock); }
+  if (cookState || !TIMERS.length){ dock.replaceChildren(); dock.hidden = true; return; }
+  dock.hidden = false; dock.replaceChildren(...TIMERS.map(timerChip), h('button',{class:'btn sm', onclick:()=>openTimers()}, icon('plus','sm'), 'Timer'));
+}
+function timerPicker(c, stepLabel){
+  if (!c.pickT) return h('button',{class:'btn', onclick:()=>{ c.pickT = true; drawCook(); }}, icon('plus','sm'),'Timer');
+  return h('div',{class:'tpick'}, h('span',{class:'s'},'Quanti minuti?'), [1,3,5,8,10,15,20,30,45,60].map(m=>h('button',{class:'chip', onclick:()=>{ c.pickT = false; addTimer(stepLabel+' · '+m+' min', m); }}, String(m))), h('button',{class:'chip', 'aria-label':'Chiudi', onclick:()=>{ c.pickT=false; drawCook(); }}, '×'));
+}
+
+/* ---- finestra "Timer" ---- */
+const TIMER_NAMES = ['Pasta','Uova sode','Forno','Riso','Riposo','Lievitazione','Tè','Caffè','Sugo'];
+function openTimers(){
+  const st = {label:'', min:10, sec:0};
+  openSheet({live:false, kind:'timers', title:'Timer', build(){
+    const running = TIMERS;
+    const readForm = () => { const l = document.getElementById('tm-label'), m = document.getElementById('tm-min'), s = document.getElementById('tm-sec'); if (l) st.label = l.value; if (m) st.min = Math.max(0, Math.min(999, Math.floor(+m.value||0))); if (s) st.sec = Math.max(0, Math.min(59, Math.floor(+s.value||0))); };
+    const start = () => { readForm(); const total = st.min + st.sec/60; if (total <= 0){ toast('Scegli quanto deve durare'); return; }
+      const name = st.label.trim() || ((st.min?st.min+' min':'')+(st.sec?(st.min?' ':'')+st.sec+' s':'')); addTimer(name, total); st.label = ''; vibe(8); drawSheet(); toast('Timer avviato: '+name); };
+    return [ navbar('Timer', lnk('Chiudi', closeSheet)),
+      h('div',{class:'sh-title'}, h('h2',{},'Timer'), h('div',{class:'rmeta'}, h('span',{}, 'Quanti ne vuoi insieme, ognuno col suo nome'))),
+      h('div',{class:'group'},
+        h('div',{class:'frow stackf'}, h('label',{for:'tm-label'},'Nome del timer'), h('input',{type:'text', id:'tm-label', maxlength:40, placeholder:'Es. Pasta, Torta in forno', value:st.label, oninput:e=>{ st.label = e.target.value; }})),
+        h('div',{class:'cell chiprow scroll'}, TIMER_NAMES.map(n=>h('button',{type:'button', class:'chip', onclick:()=>{ readForm(); st.label = n; drawSheet(); }}, n))),
+        h('div',{class:'cell tdur'}, h('div',{class:'frow stackf'}, h('label',{for:'tm-min'},'Minuti'), h('input',{type:'number', inputmode:'numeric', min:0, max:999, id:'tm-min', value:String(st.min)})),
+          h('div',{class:'frow stackf'}, h('label',{for:'tm-sec'},'Secondi'), h('input',{type:'number', inputmode:'numeric', min:0, max:59, id:'tm-sec', value:String(st.sec)}))),
+        h('div',{class:'cell chiprow scroll'}, [1,3,5,8,10,15,20,30,45,60,90].map(m=>h('button',{type:'button', class:'chip', 'aria-pressed':String(st.min===m && !st.sec), onclick:()=>{ readForm(); st.min = m; st.sec = 0; drawSheet(); }}, m+' min')))),
+      h('button',{class:'btn fill big', onclick:start}, icon('timer','sm'), 'Avvia timer'),
+      h('div',{class:'sec-h'}, h('span',{}, 'In corso'), h('span',{}, String(running.length))),
+      running.length ? h('div',{class:'timers tlist'}, running.map(timerChip)) : h('p',{class:'sec-f'}, 'Nessun timer attivo. Puoi avviarne quanti vuoi: la suoneria parte da sola alla fine.'),
+      h('div',{class:'sec-h'}, h('span',{}, 'Suoneria')),
+      h('div',{class:'group'}, SOUNDS.map(([k,l])=>h('div',{class:'cell'}, h('button',{class:'grow t', role:'radio', 'aria-checked':String(soundPref()===k), style:'text-align:left;background:none;border:0;padding:0;min-height:44px;font:inherit;color:inherit', onclick:()=>{ LSX.set('rd-sound', k); playSound(k); drawSheet(); }}, (soundPref()===k?'✓ ':'')+l),
+        h('button',{class:'btn sm', 'aria-label':'Ascolta '+l, onclick:()=>playSound(k)}, 'Ascolta')))),
+      h('p',{class:'sec-f'}, 'Alla fine il telefono suona e vibra finché non premi Ferma. Se chiudi l\'app o spegni lo schermo, l\'avviso può arrivare come notifica: dipende dal telefono. Per essere sicuro, lascia l\'app aperta mentre cucini.') ];
+  }});
+}
+function timerCard(){
+  const n = TIMERS.filter(t=>!t.done).length;
+  const next = TIMERS.filter(t=>!t.done && !t.paused).sort((a,b)=>timerLeft(a)-timerLeft(b))[0];
+  return h('button',{class:'ai', onclick:()=>openTimers()}, h('span',{class:'badge'}, icon('timer')),
+    h('span',{style:'display:grid;gap:2px;min-width:0'}, h('span',{class:'t'}, 'Timer'), h('span',{class:'s'}, n ? n+(n===1?' in corso':' in corso')+(next?' · il prossimo: '+next.label+' tra '+fmtLeft(timerLeft(next)):'') : 'Più timer insieme, con nome e suoneria')), icon('chev','chev'));
+}
+document.addEventListener('visibilitychange', ()=>{ if (!document.hidden){ updateTimers(); ringSync(); } });
+setTimeout(()=>{ if (TIMERS.length){ drawTimerDock(); ringSync(); } }, 1500);
+
+/* ---- cartelle ---- */
+const FOLDER_SUGG = ['Dolci','Antipasti','Primi','Secondi','Contorni','Veloci','Feste','Natale','Light','Da provare'];
+const FOLDER_HUES = [208,150,32,340,270,12,185,95];
+const fmeta = () => { try { const o = JSON.parse(LSX.get('rd-folders')||'{}'); return {list:Array.isArray(o.list)?o.list:[], hue:o.hue&&typeof o.hue==='object'?o.hue:{}}; } catch(e){ return {list:[],hue:{}}; } };
+const fsave = m => LSX.set('rd-folders', JSON.stringify(m));
+const folderNames = () => [...new Set([...allCollections(), ...fmeta().list])].sort((a,b)=>a.localeCompare(b,'it'));
+const folderHue = n => { const m = fmeta(); if (m.hue[n]!=null) return m.hue[n]; if (HUE[n]!=null) return HUE[n]; let x = 0; for (const c of n) x = (x*31+c.charCodeAt(0))%360; return x; };
+const folderCount = n => Object.values(S.recipes).filter(r=>(r.cols||[]).includes(n)).length;
+const cap1 = v => { v = String(v||'').trim().slice(0,30); return v.charAt(0).toUpperCase()+v.slice(1); };
+function setRecipeFolder(id, name, on){ const r = S.recipes[id]; if (!r) return; const c = clone(r); const cur = c.cols||[]; c.cols = on ? [...new Set([...cur, name])] : cur.filter(x=>x!==name); put('recipes', id, c); }
+
+function folderStrip(){
+  const all = Object.values(S.recipes); const cats = RCATS.filter(c=>all.some(r=>r.category===c));
+  const items = [ {k:'', label:'Tutte', n:all.length, h:210, on:!S.f.cat && !S.f.col},
+    ...cats.map(c=>({k:'cat:'+c, label:c, n:all.filter(r=>r.category===c).length, h:HUE[c]??210, on:S.f.cat===c})),
+    ...folderNames().map(c=>({k:'col:'+c, label:c, n:folderCount(c), h:folderHue(c), on:S.f.col===c, custom:true})) ];
+  const pick = it => { if (!it.k){ S.f.cat=''; S.f.col=''; } else if (it.k.startsWith('cat:')){ const c = it.k.slice(4); S.f.cat = S.f.cat===c?'':c; S.f.col=''; } else { const c = it.k.slice(4); S.f.col = S.f.col===c?'':c; S.f.cat=''; } render(); };
+  return h('section',{class:'fwrap', 'aria-label':'Cartelle'},
+    h('div',{class:'sec-h'}, h('span',{}, 'Cartelle'), h('button',{class:'lnk', onclick:()=>openFolders()}, 'Gestisci')),
+    h('div',{class:'fstrip', role:'group', 'aria-label':'Filtra per cartella'},
+      items.map(it=>h('button',{class:'fcard'+(it.custom?' custom':''), 'aria-pressed':String(it.on), style:'--h:'+it.h, onclick:()=>pick(it)},
+        h('span',{class:'fic'}, icon('folder','sm')), h('span',{class:'fn'}, it.label), h('span',{class:'fc'}, it.n+(it.n===1?' ricetta':' ricette')))),
+      h('button',{class:'fcard fnew', onclick:()=>openFolders(true)}, h('span',{class:'fic'}, icon('plus','sm')), h('span',{class:'fn'}, 'Nuova cartella'), h('span',{class:'fc'}, 'Dolci, Feste…'))));
+}
+function collectionChips(){ return folderStrip(); }
+
+function openFolderRecipes(name){
+  openSheet({live:true, kind:'folderrec', title:name, build(){
+    const rs = Object.entries(S.recipes).map(([id,r])=>({id,...r})).sort((a,b)=>a.name.localeCompare(b.name,'it'));
+    return [ navbar(name, lnk('Indietro', ()=>openFolders())),
+      h('div',{class:'sh-title'}, h('h2',{}, name), h('div',{class:'rmeta'}, h('span',{}, 'Spunta le ricette da mettere in questa cartella'))),
+      rs.length ? h('div',{class:'group'}, rs.map(r=>h('label',{class:'cell', style:'cursor:pointer'}, h('input',{type:'checkbox', class:'check', checked:(r.cols||[]).includes(name), onchange:e=>{ setRecipeFolder(r.id, name, e.target.checked); vibe(6); }}), h('span',{class:'grow'}, h('span',{class:'t'}, r.name), h('span',{class:'s'}, r.category||'Altro'))))) : h('p',{class:'sec-f'}, 'Non hai ancora ricette.') ];
+  }});
+}
+function openFolders(focusNew){
+  const st = {edit:null, hue:FOLDER_HUES[0]};
+  openSheet({live:true, kind:'folders', title:'Cartelle', build(){
+    const names = folderNames(); const exist = new Set(names.map(n=>n.toLowerCase()));
+    const create = n => { n = cap1(n); if (!n) return; if (exist.has(n.toLowerCase())){ toast('Esiste già una cartella "'+n+'"'); return; }
+      const m = fmeta(); m.list = [...new Set([...m.list, n])]; m.hue[n] = st.hue; fsave(m); const el = document.getElementById('f-new'); if (el) el.value=''; vibe(8); toast('Cartella creata: '+n); render(); drawSheet(); };
+    const rename = (old, nu) => { nu = cap1(nu); if (!nu || nu===old){ st.edit = null; drawSheet(); return; } if (exist.has(nu.toLowerCase()) && nu.toLowerCase()!==old.toLowerCase()){ toast('Esiste già una cartella "'+nu+'"'); return; }
+      for (const [id,r] of Object.entries(S.recipes)) if ((r.cols||[]).includes(old)){ const c = clone(r); c.cols = [...new Set(c.cols.map(x=>x===old?nu:x))]; put('recipes', id, c); }
+      const m = fmeta(); m.list = [...new Set(m.list.map(x=>x===old?nu:x))]; if (m.hue[old]!=null){ m.hue[nu] = m.hue[old]; delete m.hue[old]; } fsave(m); if (S.f.col===old) S.f.col = nu; st.edit = null; render(); drawSheet(); };
+    const remove = n => askConfirm('Eliminare la cartella "'+n+'"?', 'Le ricette non vengono eliminate: escono solo da questa cartella.', 'Elimina cartella', ()=>{
+      for (const [id,r] of Object.entries(S.recipes)) if ((r.cols||[]).includes(n)) setRecipeFolder(id, n, false);
+      const m = fmeta(); m.list = m.list.filter(x=>x!==n); delete m.hue[n]; fsave(m); if (S.f.col===n) S.f.col = ''; toast('Cartella eliminata'); render(); openFolders(); }, true);
+    const row = n => st.edit===n
+      ? h('div',{class:'cell'}, h('input',{type:'text', id:'f-ren', value:n, maxlength:30, 'aria-label':'Nuovo nome di '+n, style:'flex:1;min-width:0', onkeydown:e=>{ if (e.key==='Enter') rename(n, e.target.value); }}),
+          h('button',{class:'btn sm fill', onclick:()=>rename(n, document.getElementById('f-ren').value)}, 'Salva'), h('button',{class:'btn sm', onclick:()=>{ st.edit=null; drawSheet(); }}, 'Annulla'))
+      : h('div',{class:'cell frow2', style:'--h:'+folderHue(n)}, h('span',{class:'fic'}, icon('folder','sm')),
+          h('button',{class:'grow fopen', onclick:()=>openFolderRecipes(n)}, h('span',{class:'t'}, n), h('span',{class:'s'}, folderCount(n)+(folderCount(n)===1?' ricetta':' ricette')+' · tocca per scegliere')),
+          h('button',{class:'btn sm plain', 'aria-label':'Rinomina '+n, onclick:()=>{ st.edit=n; drawSheet(); setTimeout(()=>{ const e = document.getElementById('f-ren'); if (e){ e.focus(); e.select(); } }, 30); }}, icon('edit','sm')),
+          h('button',{class:'btn sm plain red', 'aria-label':'Elimina '+n, onclick:()=>remove(n)}, icon('trash','sm')));
+    const sugg = FOLDER_SUGG.filter(n=>!exist.has(n.toLowerCase()));
+    return [ navbar('Cartelle', lnk('Chiudi', closeSheet)),
+      h('div',{class:'sh-title'}, h('h2',{},'Le tue cartelle'), h('div',{class:'rmeta'}, h('span',{}, 'Raggruppa le ricette come vuoi: Dolci, Feste, Veloci…'))),
+      names.length ? h('div',{class:'group'}, names.map(row)) : h('p',{class:'sec-f'}, 'Non hai ancora cartelle personali. Creane una qui sotto, poi spunta le ricette da metterci.'),
+      h('div',{class:'sec-h'}, h('span',{}, 'Nuova cartella')),
+      h('div',{class:'group'},
+        h('div',{class:'frow stackf'}, h('label',{for:'f-new'},'Nome'), h('input',{type:'text', id:'f-new', maxlength:30, placeholder:'Es. Dolci della nonna', onkeydown:e=>{ if (e.key==='Enter') create(e.target.value); }})),
+        h('div',{class:'cell chiprow', role:'radiogroup', 'aria-label':'Colore della cartella'}, FOLDER_HUES.map(hu=>h('button',{type:'button', class:'hue', role:'radio', 'aria-checked':String(st.hue===hu), 'aria-label':'Colore '+hu, style:'--h:'+hu, onclick:()=>{ const el = document.getElementById('f-new'); const v = el?el.value:''; st.hue = hu; drawSheet(); const e2 = document.getElementById('f-new'); if (e2) e2.value = v; }}))),
+        sugg.length ? h('div',{class:'cell chiprow'}, sugg.map(n=>h('button',{type:'button', class:'chip', onclick:()=>create(n)}, '+ '+n))) : null),
+      h('button',{class:'btn fill big', onclick:()=>create((document.getElementById('f-new')||{}).value)}, icon('plus','sm'), 'Crea cartella') ];
+  }});
+  if (focusNew) setTimeout(()=>{ const e = document.getElementById('f-new'); if (e) e.focus(); }, 250);
+}
+function openCollections(id){
+  openSheet({live:true, title:'Cartelle', build(){
+    const r = S.recipes[id]; if (!r) return null; const mine = r.cols||[]; const all = [...new Set([...folderNames(), 'Da provare','Veloci','Feste'])].sort((a,b)=>a.localeCompare(b,'it'));
+    const set = list => { const c = clone(r); c.cols = [...new Set(list)]; put('recipes', id, c); vibe(6); };
+    const add = () => { const el = document.getElementById('col-new'); const v = el && cap1(el.value); if (!v) return; const m = fmeta(); m.list = [...new Set([...m.list, v])]; fsave(m); set([...mine, v]); el.value=''; };
+    return [ navbar('Cartelle', lnk('Indietro', ()=>openDetail(id))),
+      h('div',{class:'sh-title'}, h('h2',{}, r.name), h('div',{class:'rmeta'}, h('span',{},'Mettila in una o più cartelle: le ritrovi in Ricette'))),
+      h('div',{class:'group'}, all.map(cn=>h('label',{class:'cell', style:'cursor:pointer'}, h('input',{type:'checkbox', class:'check', checked:mine.includes(cn), onchange:e=>set(e.target.checked?[...mine, cn]:mine.filter(x=>x!==cn))}), h('span',{class:'grow t'}, cn))),
+        h('div',{class:'cell'}, h('span',{style:'color:var(--accent);display:grid'}, icon('plus')),
+          h('input',{type:'text', id:'col-new', placeholder:'Nuova cartella (es. Natale)', 'aria-label':'Nuova cartella', style:'flex:1;border:0;background:transparent;outline:0;padding:6px 0;min-width:0', onkeydown:e=>{ if (e.key==='Enter') add(); }}),
+          h('button',{class:'btn sm', onclick:add},'Crea'))) ];
+  }});
+}
+
 /* ---------- views ---------- */
 const main = document.getElementById('main');
 function setBadge(id, n){ const b=document.getElementById(id); b.hidden=!n; b.textContent=n; }
@@ -1822,9 +2049,9 @@ function vRecipes(){
       h('button',{class:'circ', 'aria-label':'Importa una ricetta da foto o testo', title:'Importa da foto o testo', onclick:()=>openImport()}, icon('camera','sm')),
       h('button',{class:'circ solid', 'aria-label':'Nuova ricetta', onclick:()=>openRecipeEditor()}, icon('plus','sm'))), ...notes() ];
   const ac = alertCard(all); if (ac) out.push(ac);
-  out.push(h('button',{class:'ai', onclick:()=>openIdeas()}, h('span',{class:'badge'}, icon('sparkle')),
+  const ideasBtn = (h('button',{class:'ai', onclick:()=>openIdeas()}, h('span',{class:'badge'}, icon('sparkle')),
     h('span',{style:'display:grid;gap:2px;min-width:0'}, h('span',{class:'t'},'Cosa cucino oggi?'), h('span',{class:'s'}, 'Idee con quello che hai, partendo da ciò che sta per scadere')), icon('chev','chev')));
-  if (Object.keys(S.recipes).length) out.push(seasonCard());
+  out.push(h('div',{class:'duo'}, ideasBtn, Object.keys(S.recipes).length ? seasonCard() : null));
   if (!all.length){ out.push(emptyBox('fork','Il ricettario è vuoto','Aggiungi la prima ricetta, oppure importala da una foto del libro di cucina.',
       h('button',{class:'btn fill', onclick:()=>openRecipeEditor()}, icon('plus','sm'),'Nuova ricetta'), h('button',{class:'btn', onclick:()=>openImport()}, icon('camera','sm'),'Importa'))); return out; }
   const canN = all.filter(r=>r.st.missing===0).length, favN = all.filter(r=>r.favorite).length;
@@ -1832,8 +2059,7 @@ function vRecipes(){
     h('div',{class:'search'}, icon('search'), h('input',{type:'search', id:'rq', placeholder:'Cerca ricette o ingredienti', value:S.f.q, 'aria-label':'Cerca ricette', oninput:e=>{S.f.q=e.target.value; render();}})),
     h('div',{class:'segrow'}, h('div',{class:'seg', role:'group', 'aria-label':'Mostra'},
       [['all','Tutte · '+all.length],['can','Posso farle · '+canN],['fav','Preferite · '+favN]].map(([k,l])=>h('button',{'aria-pressed':String(S.f.show===k), onclick:()=>{S.f.show=k; render();}}, l))), viewToggle('r')),
-    cats.length>1 ? h('div',{class:'chips'}, h('button',{class:'chip', 'aria-pressed':String(!S.f.cat), onclick:()=>{S.f.cat=''; render();}},'Tutte'),
-      cats.map(c=>h('button',{class:'chip', 'aria-pressed':String(S.f.cat===c), onclick:()=>{S.f.cat=S.f.cat===c?'':c; render();}}, c))) : null, collectionChips()));
+    collectionChips()));
   if (!list.length) out.push(emptyBox('search','Nessun risultato', S.f.show==='fav'?'Tocca la stella in una ricetta per aggiungerla alle preferite.':'Nessuna ricetta corrisponde ai filtri.'));
   else out.push(h('div',{class:'grid'+(viewPref('r')==='list'?' list':'')}, list.map(recipeCard)));
   return out;
@@ -2074,7 +2300,7 @@ function openDetail(id, sv){
       ...nutBlock(id, r, s),
       steps.length?h('div',{class:'sec-h'}, h('span',{},'Preparazione')):null,
       steps.length?h('div',{class:'group'}, h('ol',{class:'steps'}, steps.map(t=>{ const ins=stepIngs(t, st.lines), m=stepMinutes(t);
-        return h('li',{}, h('span',{}, t, (ins.length||m) ? h('span',{class:'schips'}, m?h('span',{class:'schip t'}, icon('timer','sm'), nf.format(m)+' min'):null, ins.map(L=>h('span',{class:'schip'}, L.ing.name+' · '+(L.qb?'q.b.':qtyText(L.n))))) : null)); }))):null,
+        return h('li',{}, h('span',{}, t, (ins.length||m) ? h('span',{class:'schips'}, m?h('button',{type:'button', class:'schip t', 'aria-label':'Avvia un timer di '+nf.format(m)+' minuti', onclick:()=>{ addTimer(r.name+' · '+nf.format(m)+' min', m); toast('Timer avviato: '+nf.format(m)+' min'); }}, icon('timer','sm'), nf.format(m)+' min · avvia'):null, ins.map(L=>h('span',{class:'schip'}, L.ing.name+' · '+(L.qb?'q.b.':qtyText(L.n))))) : null)); }))):null,
       ...journalBlock(id, r)
     ];
   }});
