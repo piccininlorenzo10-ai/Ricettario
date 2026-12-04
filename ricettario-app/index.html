@@ -1061,6 +1061,13 @@ html[data-theme="dark"] .note.warn{background:#3A2C12;color:#FFD08A;border-color
 @media (min-width:900px){ .fab{right:calc(max(24px,(100vw - 288px - 1184px)/2) + 16px);bottom:24px} }
 html[data-season] body,html[data-season]:not([data-theme="light"]) body,html[data-theme="dark"][data-season] body{background:transparent!important}
 .splash .go:focus-visible{outline:2px solid var(--ink);outline-offset:3px;box-shadow:none!important}
+
+/* ---------- v1.6.4: copertine con colore, riepilogo Oggi più sobrio ---------- */
+.art{background:hsl(var(--h) 62% 84%);color:hsl(var(--h) 50% 30%)}
+@media (prefers-color-scheme:dark){ html:root:not([data-theme="light"]) .art{background:hsl(var(--h) 34% 24%);color:hsl(var(--h) 60% 82%)} }
+html[data-theme="dark"] .art{background:hsl(var(--h) 34% 24%);color:hsl(var(--h) 60% 82%)}
+.oh-t{font-size:1rem;font-weight:600;line-height:1.4}
+.oggihero{padding:12px 16px}
 </style>
 </body>
 </html>
