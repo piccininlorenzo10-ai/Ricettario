@@ -806,7 +806,17 @@ function aisleOf(name, itemId){
   const n = norm(name); const hit = AISLE_RE.find(([,re])=>re.test(n)); return AISLES[hit ? hit[0] : 11];
 }
 let shopWake = null;
+let shopPrev = null;
+const shopMe = () => { try { const e = window.RD && RD.email && RD.email(); if (!e) return ''; const w = String(e).split('@')[0].split(/[._-]+/)[0]; return w ? w.charAt(0).toUpperCase()+w.slice(1) : ''; } catch(e){ return ''; } };
+const shopFam = () => !!(window.RD && RD.family && RD.family.available && RD.family.code);
+function shopWatch(rows){
+  const cur = {}; for (const r of rows) if (r.done) cur[r.key] = (r.by && r.by.n) || '';
+  if (shopPrev){ const me = shopMe(); const fresh = rows.filter(r=>r.done && !(r.key in shopPrev) && r.by && r.by.n && r.by.n!==me);
+    if (fresh.length) toast(fresh[0].by.n+' ha preso: '+fresh[0].name+(fresh.length>1?' e altri '+(fresh.length-1):'')); }
+  shopPrev = cur;
+}
 function openShopMode(){
+  shopPrev = null;
   let root = document.getElementById('shopRoot'); if (!root){ root = document.createElement('div'); root.id = 'shopRoot'; document.body.append(root); }
   try { navigator.wakeLock && navigator.wakeLock.request('screen').then(w=>{ shopWake = w; }).catch(()=>{}); } catch(e){}
   navPush(); S.shopMode = true; drawShop();
@@ -820,15 +830,17 @@ addEventListener('popstate', ()=>{ if (S.shopMode) closeShopMode(true); });
 function drawShop(){
   const root = document.getElementById('shopRoot'); if (!root || !S.shopMode) return;
   const checked = S.plan.checked||{}; const extra = S.plan.extra||[];
-  const rows = [...shoppingLines().map(l=>({key:l.key, name:l.name, qty:fmt(Math.ceil(l.short), l.unit), aisle:aisleOf(l.name, l.itemId), done:!!checked[l.key], line:l})),
-    ...extra.map(x=>({key:'x:'+x.id, name:x.text, qty:'', aisle:aisleOf(x.text), done:x.done, extra:x}))];
-  const toggle = r => { vibe(8); if (r.extra) S.plan.extra = extra.map(y=>y.id===r.extra.id?{...y, done:!y.done}:y); else S.plan.checked = {...checked, [r.key]:!r.done}; savePlan(); drawShop(); };
+  const rows = [...shoppingLines().map(l=>({key:l.key, name:l.name, qty:fmt(Math.ceil(l.short), l.unit), aisle:aisleOf(l.name, l.itemId), done:!!checked[l.key], by:(S.plan.by||{})[l.key], line:l})),
+    ...extra.map(x=>({key:'x:'+x.id, name:x.text, qty:'', aisle:aisleOf(x.text), done:x.done, by:x.by, extra:x}))];
+  shopWatch(rows);
+  const toggle = r => { vibe(8); const me = shopFam() ? shopMe() : ''; const stamp = (!r.done && me) ? {n:me, t:Date.now()} : null;
+    if (r.extra) S.plan.extra = extra.map(y=>y.id===r.extra.id?{...y, done:!y.done, by:stamp}:y); else { S.plan.checked = {...checked, [r.key]:!r.done}; const by = {...(S.plan.by||{})}; if (stamp) by[r.key] = stamp; else delete by[r.key]; S.plan.by = by; } savePlan(); drawShop(); };
   const setAisle = (r, a) => { S.plan.aisles = {...(S.plan.aisles||{}), [norm(r.name)]:a}; savePlan(); drawShop(); };
   const todo = rows.filter(r=>!r.done), got = rows.filter(r=>r.done);
   const groups = AISLES.map(a=>[a, todo.filter(r=>r.aisle===a)]).filter(([,l])=>l.length);
   const row = r => h('div',{class:'srow'+(r.done?' done':'')},
     h('button',{class:'sbig', 'aria-pressed':String(r.done), 'aria-label':(r.done?'Togli dal carrello: ':'Nel carrello: ')+r.name, onclick:()=>toggle(r)}, r.done ? '✓' : ''),
-    h('button',{class:'stext', onclick:()=>toggle(r)}, h('b',{}, r.name), r.qty ? h('span',{}, r.qty) : null),
+    h('button',{class:'stext', onclick:()=>toggle(r)}, h('b',{}, r.name), r.qty ? h('span',{}, r.qty) : null, (r.done && r.by && r.by.n && shopFam()) ? h('span',{class:'sby'}, 'Preso da '+r.by.n) : null),
     r.done ? null : h('select',{class:'saisle', 'aria-label':'Reparto di '+r.name, onchange:e=>setAisle(r, e.target.value)}, AISLES.map(a=>h('option',{value:a, selected:a===r.aisle}, a))));
   const stockable = got.filter(r=>r.line && r.line.itemId && S.items[r.line.itemId] && num(S.items[r.line.itemId].packSize)>0);
   const finish = () => {
@@ -839,7 +851,7 @@ function drawShop(){
   };
   root.replaceChildren(h('div',{class:'cook shop', role:'dialog', 'aria-modal':'true', 'aria-label':'Modalità supermercato'},
     h('div',{class:'top'}, h('button',{class:'btn sm', onclick:()=>closeShopMode()},'Esci'),
-      h('div',{class:'shopprog'}, h('b',{}, got.length+' di '+rows.length), h('div',{class:'track'}, h('i',{style:'width:'+(rows.length?Math.round(got.length/rows.length*100):0)+'%'})))),
+      h('div',{class:'shopprog'}, h('b',{}, got.length+' di '+rows.length+(shopFam()?' · in famiglia, aggiornata in tempo reale':'')), h('div',{class:'track'}, h('i',{style:'width:'+(rows.length?Math.round(got.length/rows.length*100):0)+'%'})))),
     h('div',{class:'mid'},
       h('h2',{class:'shoph'}, 'Al supermercato'),
       !rows.length ? h('p',{class:'sec-f'},'La lista è vuota: niente da comprare!') : null,
@@ -2136,7 +2148,7 @@ function drawCook(){
   const mid = prep ? [
       h('div',{class:'num'},'Prima di iniziare'),
       h('p',{class:'txt'},'Prepara gli ingredienti'),
-      h('div',{class:'exp', style:'font-size:.95rem'}, r.name+' · '+c.servings+(c.servings===1?' porzione':' porzioni')+' · spunta quello che hai già sul piano di lavoro'),
+      h('div',{class:'exp', style:'font-size:0.875rem'}, r.name+' · '+c.servings+(c.servings===1?' porzione':' porzioni')+' · spunta quello che hai già sul piano di lavoro'),
       lines.length ? h('div',{class:'ingpanel'}, lines.map((L,k)=>h('label',{class:'cell', style:'cursor:pointer'},
         h('input',{type:'checkbox', class:'check', checked:!!c.got[k], onchange:e=>{ c.got[k]=e.target.checked; drawCook(); }}),
         h('span',{class:'grow'}, h('span',{class:'t'}, L.ing.name), (L.none||L.short>1e-9)&&!L.qb ? h('span',{class:'s', style:'color:var(--red)'}, L.none?'Non è in dispensa':'Non ne hai abbastanza') : null),
@@ -2367,7 +2379,7 @@ function openImport(){
       fileIn,
       st.files.length ? h('div',{class:'thumbs'}, st.urls.map((u,i)=>h('div',{class:'thumb'}, h('img',{src:u, alt:'Immagine '+(i+1)}), h('button',{'aria-label':'Togli immagine '+(i+1), onclick:()=>{ URL.revokeObjectURL(u); st.files.splice(i,1); st.urls.splice(i,1); drawSheet(); }}, icon('x'))))) : null,
       full ? null : h('button',{class:'drop', onclick:()=>fileIn.click()}, h('span',{class:'ic'}, icon('camera')), h('b',{}, st.files.length?'Aggiungi un\'altra immagine':'Fotografa la ricetta'),
-        h('span',{style:'font-size:.88rem'}, maxImg()>1 ? 'Anche scritta a mano, o fino a '+maxImg()+' screenshot di un sito' : 'Anche scritta a mano, o uno screenshot di un sito')),
+        h('span',{style:'font-size:0.875rem'}, maxImg()>1 ? 'Anche scritta a mano, o fino a '+maxImg()+' screenshot di un sito' : 'Anche scritta a mano, o uno screenshot di un sito')),
       h('div',{class:'sec-h'}, h('span',{},'Oppure incolla o detta il testo'), mic('im-text')),
       h('textarea',{class:'area', id:'im-text', placeholder:'Incolla qui la ricetta copiata da un sito o da un messaggio…'}, st.text||''),
       st.err==='link' ? h('div',{class:'note warn', style:'margin:0'}, h('span',{},'Da qui non posso aprire i siti. Apri il link, poi copia il testo della ricetta e incollalo qui sopra, oppure fai degli screenshot della pagina e aggiungili come immagini.'))
@@ -2523,7 +2535,7 @@ function openShare(id, servings){
   openSheet({live:false, title:'Condividi', build(){ return [
     navbar('Condividi ricetta', lnk('Indietro', ()=>openDetail(id, servings))),
     h('div',{class:'sh-title'}, h('h2',{}, r.name), h('div',{class:'rmeta'}, h('span',{}, servings+' porzioni'))),
-    h('textarea',{class:'area', id:'sh-text', readonly:true, style:'min-height:220px;font-size:.92rem', 'aria-label':'Testo della ricetta'}, text),
+    h('textarea',{class:'area', id:'sh-text', readonly:true, style:'min-height:220px;font-size:0.875rem', 'aria-label':'Testo della ricetta'}, text),
     h('div',{class:'actgrid'},
       navigator.share ? h('button',{class:'btn on', onclick:()=>{ navigator.share({title:r.name, text}).catch(e=>{ if (!e || e.name!=='AbortError') toast('Condivisione non disponibile qui: usa Copia'); }); }}, icon('share'),'Condividi…') : null,
       h('button',{class:'btn'+(navigator.share?'':' on'), onclick:()=>{ const ta=document.getElementById('sh-text'); (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(()=>toast('Copiata: incollala in un messaggio')).catch(()=>{ ta.focus(); ta.select(); toast('Testo selezionato: copialo'); }); }}, icon('doc'),'Copia testo'),
@@ -2696,7 +2708,7 @@ function openScan(){
     h('div',{class:'frow'}, h('label',{for:id},'Scadenza'), h('input',{type:'date', id, value:st.expiry})),
     quickExp(id, v=>{ st.expiry=v; st.expSrc=''; st.expNote=''; }),
     h('div',{class:'cell', style:'min-height:40px'},
-      st.expBusy ? h('span',{class:'status', style:'font-size:.88rem;font-weight:500'}, h('span',{class:'spin'}),'Leggo la scadenza dalla foto…')
+      st.expBusy ? h('span',{class:'status', style:'font-size:0.875rem;font-weight:500'}, h('span',{class:'spin'}),'Leggo la scadenza dalla foto…')
       : h('span',{class:'s', style:'flex:1'}, st.expiry && st.expSrc ? (st.expSrc==='codice'?'Letta dal codice a barre':'Letta dalla foto dall’AI')+': controlla che sia giusta' : (st.expNote || 'La data è su un altro lato? Fotografala.')),
       canAsk() && sampleImages && !st.expBusy ? h('button',{class:'btn sm tint', onclick:()=>document.getElementById('sc-exp').click()}, icon('camera','sm'),'Foto scadenza') : null)];
   openSheet({live:false, kind:'scan', title:'Scansiona', cleanup(){ ctl.dead=true; if (st.img) URL.revokeObjectURL(st.img); }, build(){
@@ -2705,7 +2717,7 @@ function openScan(){
     const out = [ navbar('Scansiona'), fileIn, expIn ];
     if (st.phase==='idle' || st.phase==='found' || st.phase==='new'){
       out.push(h('button',{class:'drop', onclick:()=>fileIn.click(), ondragover:e=>e.preventDefault(), ondrop:e=>{ e.preventDefault(); const f=e.dataTransfer.files[0]; if(f) go(f); }},
-        h('span',{class:'ic'}, icon('scan')), h('b',{}, st.phase==='idle'?'Fotografa il codice a barre':'Scansiona un altro prodotto'), h('span',{style:'font-size:.88rem'},'Se nella foto si vede anche la scadenza, la leggo io')));
+        h('span',{class:'ic'}, icon('scan')), h('b',{}, st.phase==='idle'?'Fotografa il codice a barre':'Scansiona un altro prodotto'), h('span',{style:'font-size:0.875rem'},'Se nella foto si vede anche la scadenza, la leggo io')));
     }
     if (st.img && st.phase!=='idle') out.push(h('img',{class:'preview', src:st.img, alt:'Foto del prodotto'}));
     if (st.phase==='reading') out.push(h('div',{class:'status'}, h('span',{class:'spin'}),'Leggo il codice a barre…'));
@@ -2796,7 +2808,7 @@ function openItemEditor(id){
       h('div',{class:'sec-f'},'Sotto la scorta minima l\'ingrediente finisce da solo nella lista della spesa. "Aperto dura" accorcia la scadenza quando apri una confezione (es. latte: 3 giorni).'),
       h('div',{class:'sec-h'}, h('span',{},'Confezioni · '+lots.length)),
       h('div',{class:'group'},
-        lots.length ? [h('div',{class:'lotrow', style:'font-size:.72rem;color:var(--ink2);text-transform:uppercase;letter-spacing:.03em;font-weight:600'}, h('span',{},'Stato'), h('span',{},'Quantità'), h('span',{},'Scadenza'), h('span',{})), ...lots.map(lotRow)] : h('div',{class:'cell'}, h('span',{class:'s'},'Nessuna confezione: risulta esaurito.')),
+        lots.length ? [h('div',{class:'lotrow', style:'font-size:0.75rem;color:var(--ink2);text-transform:uppercase;letter-spacing:.03em;font-weight:600'}, h('span',{},'Stato'), h('span',{},'Quantità'), h('span',{},'Scadenza'), h('span',{})), ...lots.map(lotRow)] : h('div',{class:'cell'}, h('span',{class:'s'},'Nessuna confezione: risulta esaurito.')),
         h('button',{class:'cell', style:'color:var(--accent)', onclick:()=>{ d.lots.push({id:uid(), state:'sealed', qty:num(d.packSize)||0, expiry:''}); drawSheet(); }}, icon('plus'), h('span',{class:'t'},'Aggiungi confezione'))),
       d.barcodes.length ? [h('div',{class:'sec-h'}, h('span',{},'Codici a barre')), h('div',{class:'group'}, d.barcodes.map(c=>h('div',{class:'cell'}, h('span',{class:'code', style:'flex:1;background:none;padding:0'}, c), h('button',{class:'btn sm plain red', onclick:()=>{ d.barcodes=d.barcodes.filter(x=>x!==c); drawSheet(); }},'Scollega'))))] : null,
       id ? h('div',{class:'group', style:'margin-top:10px'}, h('button',{class:'cell', style:'color:var(--red);justify-content:center', onclick:()=>confirmBox('Eliminare '+(d.name||'questo ingrediente')+'?', 'Lo tolgo dalle scorte. Le ricette non vengono toccate.', ()=>{ del('items',id); closeSheet(); toast('Ingrediente eliminato'); })},'Elimina ingrediente')) : null
