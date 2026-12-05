@@ -2101,17 +2101,16 @@ function sheetPrintHTML(rows){
     '<div class="tips">Unità: g, kg, ml, l oppure pz · Dove: Dispensa, Frigo o Freezer · Scadenza: gg/mm/aaaa · Poi apri Ricettario e Dispensa → Scorte → + → Foglio per controllo dispensa → Carica il foglio (anche con una foto).</div>' +
     '</body></html>';
 }
-function printSheet(){
-  try {
-    const old = document.getElementById('printFrame'); if (old) old.remove();
-    const f = document.createElement('iframe'); f.id = 'printFrame'; f.setAttribute('aria-hidden','true'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
-    f.srcdoc = sheetPrintHTML(); document.body.append(f);
-    f.onload = () => { setTimeout(()=>{ try { f.contentWindow.focus(); f.contentWindow.print(); } catch(e){ toast('Non riesco ad aprire la stampa: scarica il foglio digitale'); } }, 250); };
-  } catch(e){ toast('Non riesco ad aprire la stampa: scarica il foglio digitale'); }
+function anchorDownload(href, name){
+  const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; if (name) a.download = name;
+  a.style.display = 'none'; document.body.append(a); a.click(); setTimeout(()=>a.remove(), 500);
 }
+function printSheet(){ anchorDownload('foglio-dispensa.pdf', 'foglio-dispensa.pdf'); toast('Foglio PDF pronto: stampalo (A4 per il lungo) o compilalo al computer'); }
 function downloadSheetCSV(){
   const rows = [SHEET_COLS, ...SHEET_EXAMPLES];
-  saveFile('foglio-controllo-dispensa.csv', '﻿'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n'), 'Foglio scaricato: aprilo con Excel o Fogli, compilalo e poi caricalo qui');
+  const data = '\uFEFF'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n');
+  try { const url = URL.createObjectURL(new Blob([data], {type:'text/csv;charset=utf-8'})); anchorDownload(url, 'foglio-controllo-dispensa.csv'); setTimeout(()=>URL.revokeObjectURL(url), 20000); toast('Foglio scaricato: aprilo con Excel o Fogli, compilalo e poi caricalo qui'); }
+  catch(e){ saveFile('foglio-controllo-dispensa.csv', data, 'Foglio scaricato'); }
 }
 function openSheetImport(initial, onDone){
   const st = {phase:initial&&initial.length?'ready':'pick', rows:initial||[], err:'', fname:''};
@@ -2188,8 +2187,8 @@ function openSheetHub(){
     return [ navbar('Foglio dispensa', lnk('Chiudi', closeSheet)),
       h('div',{class:'sh-title'}, h('h2',{},'Foglio per il controllo dispensa'), h('div',{class:'rmeta'}, h('span',{}, 'Compila con calma, senza telefono in mano'))),
       h('p',{style:'margin:0;color:var(--ink2)'}, 'Un foglio con tutti i campi, anche il codice a barre: lo compili a casa, poi lo carichi e i prodotti compaiono in dispensa. Il codice a barre serve per riconoscerli subito alla prossima scansione.'),
-      step(1, 'Prendi il foglio', 'Compilalo direttamente nell\'app in una tabella, oppure stampalo e scrivi a penna, oppure scaricalo e riempilo al computer.',
-        h('button',{class:'btn fill', onclick:()=>openSheetTable()}, icon('edit','sm'), 'Compila qui nell\'app (tabella)'), h('button',{class:'btn', onclick:printSheet}, icon('doc','sm'), 'Stampa il foglio'), h('button',{class:'btn', onclick:downloadSheetCSV}, icon('download','sm'), 'Scarica digitale (.csv)')),
+      step(1, 'Prendi il foglio', 'Compilalo direttamente nell\'app in una tabella, oppure scarica il PDF di una pagina e stampalo, oppure scarica il file Excel e riempilo al computer.',
+        h('button',{class:'btn fill', onclick:()=>openSheetTable()}, icon('edit','sm'), 'Compila qui nell\'app (tabella)'), h('button',{class:'btn', onclick:printSheet}, icon('doc','sm'), 'Stampa il foglio (PDF)'), h('button',{class:'btn', onclick:downloadSheetCSV}, icon('download','sm'), 'Scarica digitale (.csv)')),
       step(2, 'Compilalo', 'Un prodotto per riga. Servono solo il nome e la quantità: il resto (marca, codice, scadenza) è facoltativo.'),
       step(3, 'Caricalo', 'Scegli il file compilato, oppure fotografa il foglio stampato: controlli l’elenco e confermi.',
         h('button',{class:'btn fill', onclick:()=>openSheetImport()}, icon('plus','sm'), 'Carica il foglio')) ];
@@ -2257,6 +2256,7 @@ const WN_KEY = 'rd-seen-ver';
 const RELEASES = [
   {v:'1.8.2', date:'5 dicembre 2026', title:'Tabella dispensa e novità in un unico posto', items:[
     ['Dispensa','Foglio dispensa: ora puoi compilare una tabella con tutti i campi direttamente nell\'app (si salva da sola) e il foglio stampato è una tabella più ordinata, con riga d\'esempio.','nuovo'],
+    ['Dispensa','Foglio dispensa: il tasto Stampa ora scarica un PDF di una pagina con tutte le caselle da compilare, e il download del file Excel funziona su ogni dispositivo.','corretto'],
     ['Guida','La schermata delle novità ora tiene tutte le novità, anche quelle vecchie, in un unico elenco.','migliorato']]},
   {v:'1.8.1', date:'5 dicembre 2026', title:'Novità a ogni aggiornamento, guida rinnovata, elimina ovunque', items:[
     ['Ordine','Ogni cosa che aggiungi si può togliere: "Elimina ricetta" e "Elimina prodotto" dentro le schede, e "Gestisci ed elimina" per toglierne tante insieme.','nuovo'],
