@@ -2162,7 +2162,7 @@ function openSheetImport(initial, onDone){
       else if (txt.length){ const t = await txt[0].text(); const r = sheetRowsFromTable(parseCSV(t)); if (r===null) return fail('Non trovo la colonna "Prodotto": usa il foglio che scarichi da qui, senza cambiare le intestazioni.'); rows = r; st.fname = txt[0].name; }
       else if (imgs.length){
         const mock = window.__mockSheetAI;
-        if (!mock && !canAsk()) return fail('Per leggere la foto serve l\'Assistente AI (gratis): attivalo in Statistiche → Assistente AI. Intanto puoi compilare la tabella nell\'app o caricare il file digitale.');
+        if (!mock && !canAsk()){ const url = URL.createObjectURL(imgs[0]); openSheetTable(url); toast('AI spenta: trascrivi guardando la foto'); return; }
         if (!mock && !sampleImages) return fail('L\'AI collegata non riesce a leggere le foto. Compila la tabella nell\'app o carica il file digitale.');
         const max = mock ? 3 : Math.max(1, sampleMaxImages||1);
         const r = await (mock || askSheet)(imgs.slice(0, max)); const list = Array.isArray(r&&r.items) ? r.items : [];
@@ -2207,7 +2207,7 @@ function openSheetImport(initial, onDone){
           bigBtn('fg-file','doc','File compilato','Excel (.xlsx) o CSV: lo scarichi da qui, lo riempi e lo carichi'),
           bigBtn('fg-cam','photo','Scatta una foto al foglio','Per il foglio stampato e scritto a mano'),
           bigBtn('fg-img','photo','Scegli una foto dalla galleria','Anche più foto, una per pagina')),
-        !canAsk() ? h('p',{class:'sec-f'}, 'Le foto vengono lette dall\'Assistente AI gratuito, che al momento è spento: accendilo in Statistiche → Assistente AI. Il file Excel o CSV funziona sempre.') : h('p',{class:'sec-f'}, 'Foto: scrivi in stampatello e inquadra tutto il foglio, con buona luce e senza ombre.'));
+        !canAsk() ? h('p',{class:'sec-f'}, 'Le foto vengono lette dall\'Assistente AI gratuito, che su questo dispositivo è spento: accendilo in Statistiche → Assistente AI. Senza AI, se scegli una foto te la mostro sopra la tabella così la trascrivi a mano. Il file Excel o CSV funziona sempre.') : h('p',{class:'sec-f'}, 'Foto: scrivi in stampatello e inquadra tutto il foglio, con buona luce e senza ombre.'));
     }
     if (st.phase==='reading') out.push(h('div',{class:'status'}, h('span',{class:'spin'}), 'Leggo il foglio…'));
     if (st.phase==='ready'){
@@ -2259,8 +2259,8 @@ function openPantryChooser(){
 const FG_KEY = 'rd-foglio';
 const fgBlank = () => ({name:'',brand:'',code:'',qty:'',unit:'g',packs:'1',place:'Dispensa',exp:'',min:''});
 function fgLoad(){ try { const r = JSON.parse(LSX.get(FG_KEY)||'null'); if (Array.isArray(r) && r.length) return r.map(x=>({...fgBlank(), ...x})); } catch(e){} return Array.from({length:6}, fgBlank); }
-function openSheetTable(){
-  const rows = fgLoad();
+function openSheetTable(photoUrl){
+  const rows = fgLoad(); let big = false;
   const save = () => { try { LSX.set(FG_KEY, rows.some(r=>r.name||r.code||r.qty) ? JSON.stringify(rows) : null); } catch(e){} };
   const filled = () => rows.filter(r=>String(r.name).trim());
   openSheet({live:false, kind:'foglio-tab', title:'Tabella dispensa', build(){
@@ -2268,6 +2268,7 @@ function openSheetTable(){
     const sel = (r, k, opts, lab) => h('td',{}, h('select',{'aria-label':lab, onchange:e=>{ r[k]=e.target.value; save(); }}, opts.map(o=>h('option',{value:o, selected:r[k]===o}, o))));
     return [ navbar('Tabella dispensa', lnk('Indietro', openSheetHub)),
       h('div',{class:'sh-title'}, h('h2',{}, 'Compila la tabella'), h('div',{class:'rmeta'}, h('span',{}, 'Si salva da sola: puoi chiudere e riprendere dopo'), h('span',{}, 'Righe compilate: ', h('b',{id:'fg-cnt'}, String(filled().length))))),
+      photoUrl ? h('div',{class:'fgphoto'}, h('img',{src:photoUrl, alt:'Foto del foglio da trascrivere', class:big?'big':'', onclick:e=>{ big=!big; e.target.classList.toggle('big', big); }}), h('p',{class:'sec-f'}, 'Tocca la foto per ingrandirla. Scrivi i prodotti nella tabella qui sotto, poi premi Controlla e metti in dispensa.')) : null,
       h('p',{style:'margin:0;color:var(--ink2)'}, 'Un prodotto per riga. Scorri la tabella di lato per vedere tutti i campi. Servono solo Prodotto e Quantità; il resto è facoltativo.'),
       h('div',{class:'tbl-wrap', role:'region', 'aria-label':'Tabella dei prodotti', tabindex:'0'},
         h('table',{class:'fgtab'}, h('thead',{}, h('tr',{}, ['N.','Prodotto','Marca','Codice a barre','Quantità per conf.','Unità','Conf.','Dove','Scadenza','Scorta min.',''].map(x=>h('th',{scope:'col'}, x)))),
