@@ -2088,12 +2088,13 @@ function sheetPrintHTML(rows){
   const esc = s => String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const w = [4,20,12,16,9,6,8,9,11,7];
   const head = ['N.','Prodotto','Marca','Codice a barre','Quantità per conf.','Unità','Conf.','Dove','Scadenza','Min.'];
-  const body = Array.from({length:n}, (_,i)=>'<tr><td class="n">'+(i+1)+'</td>'+head.slice(1).map(()=>'<td></td>').join('')+'</tr>').join('');
+  const ex = '<tr class="ex"><td class="n">es.</td><td>Farina 00</td><td>Molino</td><td>8001234567890</td><td>1000</td><td>g</td><td>2</td><td>Dispensa</td><td>31/12/2027</td><td>1000</td></tr>';
+  const body = ex + Array.from({length:n}, (_,i)=>'<tr><td class="n">'+(i+1)+'</td>'+head.slice(1).map(()=>'<td></td>').join('')+'</tr>').join('');
   return '<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Foglio controllo dispensa</title><style>' +
     '@page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}body{font:12px/1.4 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#111;margin:0}' +
     'h1{font-size:20px;margin:0 0 2px}p{margin:0 0 6px;color:#333}.meta{display:flex;gap:24px;margin:6px 0 8px}.meta span{border-bottom:1px solid #111;min-width:200px;display:inline-block}' +
     'table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid #444;padding:0 5px;height:8.4mm;vertical-align:middle;overflow:hidden}th{background:#eee;font-size:10.5px;text-align:left;height:auto;padding:4px 5px}' +
-    'td.n{text-align:center;color:#777;font-size:.75rem}.tips{font-size:10.5px;color:#444;margin-top:6px}</style></head><body>' +
+    'td.n{text-align:center;color:#777;font-size:.75rem;background:#f6f6f6}tbody tr:nth-child(even) td:not(.n){background:#fafafa}tr.ex td{color:#888;font-style:italic;background:#fff!important}th{border-bottom:2px solid #111}.tips{font-size:10.5px;color:#444;margin-top:6px}</style></head><body>' +
     '<h1>Foglio per il controllo della dispensa</h1><p>Scrivi un prodotto per riga, in stampatello. Il codice a barre è il numero sotto le righe nere sulla confezione (facoltativo, ma permette di riconoscere il prodotto alla scansione). Quantità per confezione: il contenuto di UNA confezione (es. 500 g, 1 l, 6 pz).</p>' +
     '<div class="meta"><div>Data: <span></span></div><div>Compilato da: <span></span></div></div>' +
     '<table><colgroup>'+w.map(x=>'<col style="width:'+x+'%">').join('')+'</colgroup><thead><tr>'+head.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table>' +
@@ -2112,7 +2113,7 @@ function downloadSheetCSV(){
   const rows = [SHEET_COLS, ...SHEET_EXAMPLES];
   saveFile('foglio-controllo-dispensa.csv', '﻿'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n'), 'Foglio scaricato: aprilo con Excel o Fogli, compilalo e poi caricalo qui');
 }
-function openSheetImport(initial){
+function openSheetImport(initial, onDone){
   const st = {phase:initial&&initial.length?'ready':'pick', rows:initial||[], err:'', fname:''};
   const fromFiles = async files => {
     if (!files.length) return;
@@ -2150,7 +2151,7 @@ function openSheetImport(initial){
       else { id = uid(); put('items', id, {name:r.name.trim(), brand:r.brand||'', unit:r.unit, packSize:size||0, min:num(r.min)||0, place:r.place||'Dispensa', openDays:0, barcodes:r.code?[r.code]:[], img:'', lots:[]}); nNew++; }
       if (r.packs>0 && size>0) addPacks(id, r.packs, size, r.exp);
     }
-    closeSheet(); toast(rows.length+(rows.length===1?' prodotto messo':' prodotti messi')+' in dispensa'+(nNew?' · '+nNew+(nNew===1?' nuovo':' nuovi'):''));
+    if (onDone) onDone(); closeSheet(); toast(rows.length+(rows.length===1?' prodotto messo':' prodotti messi')+' in dispensa'+(nNew?' · '+nNew+(nNew===1?' nuovo':' nuovi'):''));
   };
   openSheet({live:false, kind:'foglio-import', title:'Carica foglio', build(){
     const out = [ navbar('Carica il foglio', lnk('Annulla', closeSheet)), h('div',{class:'sh-title'}, h('h2',{},'Carica il foglio compilato')) ];
@@ -2187,8 +2188,8 @@ function openSheetHub(){
     return [ navbar('Foglio dispensa', lnk('Chiudi', closeSheet)),
       h('div',{class:'sh-title'}, h('h2',{},'Foglio per il controllo dispensa'), h('div',{class:'rmeta'}, h('span',{}, 'Compila con calma, senza telefono in mano'))),
       h('p',{style:'margin:0;color:var(--ink2)'}, 'Un foglio con tutti i campi, anche il codice a barre: lo compili a casa, poi lo carichi e i prodotti compaiono in dispensa. Il codice a barre serve per riconoscerli subito alla prossima scansione.'),
-      step(1, 'Prendi il foglio', 'Stampalo e compilalo a penna, oppure scaricalo e riempilo al computer (Excel o Fogli).',
-        h('button',{class:'btn', onclick:printSheet}, icon('doc','sm'), 'Stampa il foglio'), h('button',{class:'btn', onclick:downloadSheetCSV}, icon('download','sm'), 'Scarica digitale (.csv)')),
+      step(1, 'Prendi il foglio', 'Compilalo direttamente nell\'app in una tabella, oppure stampalo e scrivi a penna, oppure scaricalo e riempilo al computer.',
+        h('button',{class:'btn fill', onclick:()=>openSheetTable()}, icon('edit','sm'), 'Compila qui nell\'app (tabella)'), h('button',{class:'btn', onclick:printSheet}, icon('doc','sm'), 'Stampa il foglio'), h('button',{class:'btn', onclick:downloadSheetCSV}, icon('download','sm'), 'Scarica digitale (.csv)')),
       step(2, 'Compilalo', 'Un prodotto per riga. Servono solo il nome e la quantità: il resto (marca, codice, scadenza) è facoltativo.'),
       step(3, 'Caricalo', 'Scegli il file compilato, oppure fotografa il foglio stampato: controlli l’elenco e confermi.',
         h('button',{class:'btn fill', onclick:()=>openSheetImport()}, icon('plus','sm'), 'Carica il foglio')) ];
@@ -2207,13 +2208,56 @@ function openPantryChooser(){
   }});
 }
 
+/* ---------- tabella da compilare nell'app ---------- */
+const FG_KEY = 'rd-foglio';
+const fgBlank = () => ({name:'',brand:'',code:'',qty:'',unit:'g',packs:'1',place:'Dispensa',exp:'',min:''});
+function fgLoad(){ try { const r = JSON.parse(LSX.get(FG_KEY)||'null'); if (Array.isArray(r) && r.length) return r.map(x=>({...fgBlank(), ...x})); } catch(e){} return Array.from({length:6}, fgBlank); }
+function openSheetTable(){
+  const rows = fgLoad();
+  const save = () => { try { LSX.set(FG_KEY, rows.some(r=>r.name||r.code||r.qty) ? JSON.stringify(rows) : null); } catch(e){} };
+  const filled = () => rows.filter(r=>String(r.name).trim());
+  openSheet({live:false, kind:'foglio-tab', title:'Tabella dispensa', build(){
+    const cell = (r, k, attrs) => h('td',{}, h('input',{...attrs, 'aria-label':attrs['aria-label'], value:r[k], oninput:e=>{ r[k] = e.target.value; save(); const c = document.getElementById('fg-cnt'); if (c) c.textContent = String(filled().length); }}));
+    const sel = (r, k, opts, lab) => h('td',{}, h('select',{'aria-label':lab, onchange:e=>{ r[k]=e.target.value; save(); }}, opts.map(o=>h('option',{value:o, selected:r[k]===o}, o))));
+    return [ navbar('Tabella dispensa', lnk('Indietro', openSheetHub)),
+      h('div',{class:'sh-title'}, h('h2',{}, 'Compila la tabella'), h('div',{class:'rmeta'}, h('span',{}, 'Si salva da sola: puoi chiudere e riprendere dopo'), h('span',{}, 'Righe compilate: ', h('b',{id:'fg-cnt'}, String(filled().length))))),
+      h('p',{style:'margin:0;color:var(--ink2)'}, 'Un prodotto per riga. Scorri la tabella di lato per vedere tutti i campi. Servono solo Prodotto e Quantità; il resto è facoltativo.'),
+      h('div',{class:'tbl-wrap', role:'region', 'aria-label':'Tabella dei prodotti', tabindex:'0'},
+        h('table',{class:'fgtab'}, h('thead',{}, h('tr',{}, ['N.','Prodotto','Marca','Codice a barre','Quantità per conf.','Unità','Conf.','Dove','Scadenza','Scorta min.',''].map(x=>h('th',{scope:'col'}, x)))),
+          h('tbody',{}, rows.map((r,i)=>h('tr',{},
+            h('td',{class:'n'}, String(i+1)),
+            cell(r,'name',{type:'text','aria-label':'Prodotto riga '+(i+1), placeholder:'Es. Farina 00'}),
+            cell(r,'brand',{type:'text','aria-label':'Marca riga '+(i+1)}),
+            cell(r,'code',{type:'text', inputmode:'numeric','aria-label':'Codice a barre riga '+(i+1), placeholder:'13 cifre'}),
+            cell(r,'qty',{type:'number', inputmode:'decimal', min:'0', step:'any','aria-label':'Quantità per confezione riga '+(i+1)}),
+            sel(r,'unit',['g','kg','ml','l','pz'],'Unità riga '+(i+1)),
+            cell(r,'packs',{type:'number', inputmode:'numeric', min:'0', step:'1','aria-label':'Confezioni riga '+(i+1)}),
+            sel(r,'place',placesList(),'Dove riga '+(i+1)),
+            cell(r,'exp',{type:'date','aria-label':'Scadenza riga '+(i+1)}),
+            cell(r,'min',{type:'number', inputmode:'decimal', min:'0', step:'any','aria-label':'Scorta minima riga '+(i+1)}),
+            h('td',{}, h('button',{class:'del', 'aria-label':'Togli la riga '+(i+1), onclick:()=>{ rows.splice(i,1); if (!rows.length) rows.push(fgBlank()); save(); drawSheet(); }}, icon('x'))))))),
+      ),
+      h('div',{class:'actions'}, h('button',{class:'btn', onclick:()=>{ for (let k=0;k<5;k++) rows.push(fgBlank()); save(); drawSheet(); }}, icon('plus','sm'), 'Aggiungi 5 righe'),
+        h('button',{class:'btn plain red', onclick:()=>confirmBox('Svuotare la tabella?', 'Cancello tutto quello che hai scritto qui.', ()=>{ LSX.set(FG_KEY, null); openSheetTable(); })}, 'Svuota')),
+      h('button',{class:'btn fill big', onclick:()=>{
+        const list = filled(); if (!list.length){ toast('Scrivi almeno un prodotto'); return; }
+        const t = [SHEET_COLS, ...list.map(r=>[r.name,r.brand,r.code,r.qty,r.unit,r.packs,r.place,r.exp,r.min])];
+        const parsed = sheetRowsFromTable(t) || [];
+        if (!parsed.length){ toast('Non trovo prodotti validi'); return; }
+        openSheetImport(parsed, ()=>LSX.set(FG_KEY, null)); }}, icon('box','sm'), 'Controlla e metti in dispensa') ];
+  }});
+}
+
 /* ================= v1.8: novità per versione, guida nuova, gestione ed eliminazione ================= */
 /* COME TENERE AGGIORNATO: a ogni versione 1) aggiungi in cima a RELEASES le novità (per categoria),
    2) aggiungi o aggiorna i capitoli in GUIDE_CH (campo since = versione in cui nasce), 3) alza APP_VERSION
    e VERSION in boot.js / V in sw.js. Il test test10 controlla che siano allineati. */
-const APP_VERSION = '1.8.1';
+const APP_VERSION = '1.8.2';
 const WN_KEY = 'rd-seen-ver';
 const RELEASES = [
+  {v:'1.8.2', date:'5 dicembre 2026', title:'Tabella dispensa e novità in un unico posto', items:[
+    ['Dispensa','Foglio dispensa: ora puoi compilare una tabella con tutti i campi direttamente nell\'app (si salva da sola) e il foglio stampato è una tabella più ordinata, con riga d\'esempio.','nuovo'],
+    ['Guida','La schermata delle novità ora tiene tutte le novità, anche quelle vecchie, in un unico elenco.','migliorato']]},
   {v:'1.8.1', date:'5 dicembre 2026', title:'Novità a ogni aggiornamento, guida rinnovata, elimina ovunque', items:[
     ['Ordine','Ogni cosa che aggiungi si può togliere: "Elimina ricetta" e "Elimina prodotto" dentro le schede, e "Gestisci ed elimina" per toglierne tante insieme.','nuovo'],
     ['Guida','Guida rinnovata: capitoli per argomento, ricerca, novità della versione e pulsanti "Provalo ora" che aprono subito la funzione.','nuovo'],
@@ -2247,12 +2291,14 @@ function wnBody(rel){
 function openWhatsNew(all){
   openSheet({live:false, kind:'novita', title:'Novità', build(){
     const rel = RELEASES[0];
+    const relBlock = (r, first) => [
+      h('div',{class:'wn-rel'+(first?' cur':'')}, h('b',{}, (first?'Nuovo nella versione ':'Versione ')+r.v), h('span',{}, r.title+' · '+r.date)),
+      ...wnBody(r).flat() ];
     return [ navbar('Novità', lnk('Chiudi', ()=>{ LSX.set(WN_KEY, APP_VERSION); closeSheet(); })),
-      h('div',{class:'sh-title'}, h('div',{class:'gd-kick'}, 'Aggiornato alla versione '+rel.v), h('h2',{}, rel.title), h('div',{class:'rmeta'}, h('span',{}, rel.date), h('span',{}, rel.items.length+' novità'))),
-      ...wnBody(rel).flat(),
-      all ? [ h('div',{class:'sec-h'}, h('span',{}, 'Versioni precedenti')),
-        ...RELEASES.slice(1).map(r=>h('div',{class:'group wn'}, h('div',{class:'cell'}, h('span',{class:'grow'}, h('span',{class:'t'}, 'Versione '+r.v+' · '+r.title), h('span',{class:'s'}, r.date))),
-          r.items.map(x=>h('div',{class:'cell wn-i'}, h('span',{class:'tag '+wnTagCls(x[2])}, x[0]), h('span',{class:'grow'}, h('span',{class:'s'}, x[1])))))) ] : null,
+      h('div',{class:'sh-title'}, h('div',{class:'gd-kick'}, 'Aggiornato alla versione '+rel.v), h('h2',{}, 'Novità del Ricettario'), h('div',{class:'rmeta'}, h('span',{}, RELEASES.reduce((a,r)=>a+r.items.length,0)+' novità in tutto'), h('span',{}, rel.items.length+' in questo aggiornamento'))),
+      ...relBlock(rel, true),
+      h('div',{class:'wn-sep'}, 'Quello che c\'era già, tutto qui sotto'),
+      ...RELEASES.slice(1).flatMap(r=>relBlock(r, false)),
       h('div',{class:'actions', style:'margin-top:16px'}, h('button',{class:'btn', onclick:()=>{ LSX.set(WN_KEY, APP_VERSION); openGuide(0); }}, 'Apri la guida'), h('button',{class:'btn fill', style:'flex:1', onclick:()=>{ LSX.set(WN_KEY, APP_VERSION); closeSheet(); }}, 'Ho capito')) ];
   }});
 }
