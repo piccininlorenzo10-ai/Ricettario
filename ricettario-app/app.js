@@ -537,6 +537,7 @@ function featureSettings(){
       appearanceExtra(),
       h('div',{class:'cell colcell'}, h('span',{class:'grow'}, h('span',{class:'t'},'Colore dell\'app'), h('span',{class:'s'}, (THEMES.find(x=>x[0]===cur)||THEMES[0])[1])),
         h('div',{class:'swatches', role:'radiogroup', 'aria-label':'Colore dell\'app'}, THEMES.map(([k,l,c])=>h('button',{class:'sw', role:'radio', 'aria-checked':String(cur===k), 'aria-label':l, title:l, style:'--c:'+c, onclick:()=>{ LSX.set('rd-theme', k==='azzurro'?null:k); withTransition(()=>{ applyTheme(k); render(); }); vibe(8); }})))),
+      h('button',{class:'cell', onclick:()=>openWhatsNew(true)}, h('span',{class:'grow'}, h('span',{class:'t'},'Novità e aggiornamenti'), h('span',{class:'s'},'Cosa è cambiato in ogni versione')), icon('chev','chev')),
       h('button',{class:'cell', onclick:()=>openGuide(0)}, h('span',{class:'grow'}, h('span',{class:'t'},'Guida all\'uso'), h('span',{class:'s'},'Giro interattivo con prove da toccare')), icon('chev','chev')),
       h('button',{class:'cell', onclick:openSeasonBg}, h('span',{class:'grow'}, h('span',{class:'t'},'Sfondo di stagione'), h('span',{class:'s'}, (SEASONS.find(x=>x[0]===seasonPref())||SEASONS[0])[1])), icon('chev','chev')),
       h('button',{class:'cell', onclick:openPlaces}, h('span',{class:'grow'}, h('span',{class:'t'},'Ripiani e zone'), h('span',{class:'s'}, placesList().join(', '))), icon('chev','chev')),
@@ -1491,7 +1492,7 @@ function guideCard(){
   return h('div',{class:'gdcard'},
     h('span',{class:'gdc-ic'}, icon('sparkle')),
     h('div',{class:'gdc-t'}, h('b',{},'Nuovo qui? Fai il giro guidato'), h('span',{},'Due minuti, con prove da toccare: ricette, dispensa, spesa, menù, colori e icona.')),
-    h('div',{class:'gdc-b'}, h('button',{class:'btn fill sm', onclick:()=>openGuide(0)},'Fai il giro'), h('button',{class:'btn plain sm', onclick:()=>{ LSX.set(GD_KEY,'1'); render(); }},'Più tardi')));
+    h('div',{class:'gdc-b'}, h('button',{class:'btn fill sm', onclick:()=>openGuideTour(0)},'Fai il giro'), h('button',{class:'btn plain sm', onclick:()=>{ LSX.set(GD_KEY,'1'); render(); }},'Più tardi')));
 }
 
 const GD_TABS = [
@@ -1527,7 +1528,7 @@ function gdTile(k){ return h('div',{class:'gd-tile'}, k); }
 function gdNote(t){ return h('div',{class:'gd-tip'}, icon('sparkle','sm'), h('span',{}, t)); }
 function gdGo(label, hash){ return h('button',{class:'btn tint', onclick:()=>{ closeSheet(); location.hash = hash; }}, label); }
 
-function openGuide(start){
+function openGuideTour(start){
   const st = {i:Math.max(0,start||0), tab:'oggi', stars:0, way:0, pack:{opened:false, used:0}, shop:{}, days:{}, tl:10, run:false, iv:null, chef:-1, plat:'iphone', voice:false};
   const stop = () => { if (st.iv){ clearInterval(st.iv); st.iv = null; } st.run = false; };
   const STEPS = [
@@ -2206,6 +2207,157 @@ function openPantryChooser(){
   }});
 }
 
+/* ================= v1.8: novità per versione, guida nuova, gestione ed eliminazione ================= */
+/* COME TENERE AGGIORNATO: a ogni versione 1) aggiungi in cima a RELEASES le novità (per categoria),
+   2) aggiungi o aggiorna i capitoli in GUIDE_CH (campo since = versione in cui nasce), 3) alza APP_VERSION
+   e VERSION in boot.js / V in sw.js. Il test test10 controlla che siano allineati. */
+const APP_VERSION = '1.8.1';
+const WN_KEY = 'rd-seen-ver';
+const RELEASES = [
+  {v:'1.8.1', date:'5 dicembre 2026', title:'Novità a ogni aggiornamento, guida rinnovata, elimina ovunque', items:[
+    ['Ordine','Ogni cosa che aggiungi si può togliere: "Elimina ricetta" e "Elimina prodotto" dentro le schede, e "Gestisci ed elimina" per toglierne tante insieme.','nuovo'],
+    ['Guida','Guida rinnovata: capitoli per argomento, ricerca, novità della versione e pulsanti "Provalo ora" che aprono subito la funzione.','nuovo'],
+    ['Guida','Dopo ogni aggiornamento, appena tocchi Inizia, compare questa schermata con le novità divise per categoria. La rivedi in Statistiche → Novità e aggiornamenti.','nuovo'],
+    ['Grafica','Testi e pulsanti rifiniti per leggere meglio.','migliorato']]},
+  {v:'1.8.0', date:'5 dicembre 2026', title:'Foglio dispensa, timer nuovi e più ordine', items:[
+    ['Dispensa','Foglio per il controllo dispensa: stampalo o scaricalo, compilalo con calma (anche con il codice a barre) e caricalo: i prodotti compaiono da soli.','nuovo'],
+    ['Dispensa','Il + di Scorte ora è un menu: prodotto, scanner, voce, scontrino o foglio.','migliorato'],
+    ['Timer','Schermata timer rifatta: schede grandi con barra di avanzamento, avvii rapidi e timer su misura.','migliorato'],
+    ['Timer','Sei suonerie (Campanello, Dolce, Arpa, Gong, Sveglia, Allarme), volume e vibrazione a scelta.','nuovo'],
+    ['Famiglia','Le cartelle delle ricette (nomi, colori, cartelle vuote) ora si condividono con la famiglia.','migliorato'],
+    ['Grafica','Schermata Inizia uguale su telefono e computer, con l\'app che compare solo dopo.','migliorato'],
+    ['Grafica','Guida e impostazioni non più tagliate a destra sui telefoni stretti; testi e pulsanti più leggibili.','corretto'],
+    ['App','Le icone colorate sono ora nella cartella giusta: dopo aver reinstallato l\'app compaiono anche sul computer.','corretto']]},
+  {v:'1.7.0', date:'4 dicembre 2026', title:'Cartelle e più timer insieme', items:[
+    ['Ricette','Cartelle per le ricette (dolci, feste, quello che vuoi) e pagina Ricette più compatta.','nuovo'],
+    ['Timer','Più timer in contemporanea, ognuno col suo titolo, con avviso e suono alla fine.','nuovo'],
+    ['Ricette','Nei passaggi di una ricetta, il tempo scritto diventa un pulsante che avvia il timer.','nuovo']]},
+  {v:'1.6.0', date:'3 dicembre 2026', title:'Spesa condivisa e colori di stagione', items:[
+    ['Spesa','Lista della spesa condivisa in tempo reale, con "Preso da" per vedere chi ha messo nel carrello.','nuovo'],
+    ['Grafica','Sfondi e colori di stagione, più colore in tutta l\'app.','nuovo'],
+    ['Famiglia','Voto del menù in famiglia e backup più completo.','nuovo']]}
+];
+const WN_CATS = ['Ricette','Dispensa','Spesa','Timer','Famiglia','Ordine','Grafica','Guida','App'];
+function wnTagCls(t){ return t==='nuovo' ? 'ok' : t==='corretto' ? 'warn' : 'plain'; }
+function wnBody(rel){
+  const cats = WN_CATS.filter(c=>rel.items.some(x=>x[0]===c));
+  return cats.map(c=>[ h('div',{class:'sec-h'}, h('span',{}, c)),
+    h('div',{class:'group wn'}, rel.items.filter(x=>x[0]===c).map(x=>h('div',{class:'cell wn-i'}, h('span',{class:'tag '+wnTagCls(x[2])}, x[2]), h('span',{class:'grow'}, h('span',{class:'t'}, x[1]))))) ]);
+}
+function openWhatsNew(all){
+  openSheet({live:false, kind:'novita', title:'Novità', build(){
+    const rel = RELEASES[0];
+    return [ navbar('Novità', lnk('Chiudi', ()=>{ LSX.set(WN_KEY, APP_VERSION); closeSheet(); })),
+      h('div',{class:'sh-title'}, h('div',{class:'gd-kick'}, 'Aggiornato alla versione '+rel.v), h('h2',{}, rel.title), h('div',{class:'rmeta'}, h('span',{}, rel.date), h('span',{}, rel.items.length+' novità'))),
+      ...wnBody(rel).flat(),
+      all ? [ h('div',{class:'sec-h'}, h('span',{}, 'Versioni precedenti')),
+        ...RELEASES.slice(1).map(r=>h('div',{class:'group wn'}, h('div',{class:'cell'}, h('span',{class:'grow'}, h('span',{class:'t'}, 'Versione '+r.v+' · '+r.title), h('span',{class:'s'}, r.date))),
+          r.items.map(x=>h('div',{class:'cell wn-i'}, h('span',{class:'tag '+wnTagCls(x[2])}, x[0]), h('span',{class:'grow'}, h('span',{class:'s'}, x[1])))))) ] : null,
+      h('div',{class:'actions', style:'margin-top:16px'}, h('button',{class:'btn', onclick:()=>{ LSX.set(WN_KEY, APP_VERSION); openGuide(0); }}, 'Apri la guida'), h('button',{class:'btn fill', style:'flex:1', onclick:()=>{ LSX.set(WN_KEY, APP_VERSION); closeSheet(); }}, 'Ho capito')) ];
+  }});
+}
+let wnTried = false;
+function maybeWhatsNew(){
+  try {
+    if (wnTried || LSX.get('rd-splash-off')==='1' || LSX.get(WN_KEY)===APP_VERSION || splash || S.sheet) return;
+    if (S.mode==='loading'){ setTimeout(maybeWhatsNew, 700); return; }
+    wnTried = true;
+    const fresh = !LSX.get(WN_KEY) && !Object.keys(S.recipes).length && !Object.keys(S.items).length;
+    if (fresh){ LSX.set(WN_KEY, APP_VERSION); return; }
+    openWhatsNew(false);
+  } catch(e){}
+}
+setTimeout(maybeWhatsNew, 1800);
+
+/* ---------- eliminare: dentro la scheda e tante insieme ---------- */
+function purgeRecipe(id){
+  const r = S.recipes[id]; if (!r) return;
+  if (assets && r.photoId) assets.delete(r.photoId).catch(()=>{});
+  del('recipes', id);
+  S.plan.planned = (S.plan.planned||[]).filter(p=>p.id!==id);
+  const w = clone(S.plan.week||{});
+  for (const d of Object.keys(w)) for (const m of Object.keys(w[d]||{})){ const v = w[d][m]; if (v===id || (v && v.id===id)) delete w[d][m]; }
+  for (const d of Object.keys(w)) if (!Object.keys(w[d]).length) delete w[d];
+  S.plan.week = w; savePlan();
+}
+function deleteRecipeAsk(id){
+  const r = S.recipes[id]; if (!r) return;
+  confirmBox('Eliminare "'+r.name+'"?', 'La ricetta viene tolta dal ricettario, dal menù e dalla lista della spesa.', ()=>{ purgeRecipe(id); closeSheet(); toast('Ricetta eliminata'); });
+}
+function deleteItemAsk(id){
+  const it = S.items[id]; if (!it) return;
+  confirmBox('Eliminare "'+it.name+'"?', 'Lo tolgo dalle scorte. Le ricette non vengono toccate.', ()=>{ del('items', id); closeSheet(); toast('Prodotto eliminato'); });
+}
+const delGroupBtn = (label, fn) => h('div',{class:'group', style:'margin-top:10px'}, h('button',{class:'cell', style:'color:var(--red);justify-content:center', onclick:fn}, icon('trash','sm'), label));
+function manageLink(kind){ return h('div',{class:'sec-f'}, h('button',{class:'btn sm plain', onclick:()=>openManage(kind)}, icon('trash','sm'), kind==='recipes' ? 'Gestisci ed elimina ricette' : 'Gestisci ed elimina prodotti')); }
+function openManage(kind){
+  const isR = kind==='recipes'; const st = {sel:new Set(), q:''};
+  const rows = () => Object.entries(isR ? S.recipes : S.items).map(([id,x])=>({id, name:x.name||'?', sub:isR ? (x.category||'') : (x.place||'Dispensa')})).sort((a,b)=>a.name.localeCompare(b.name,'it'));
+  openSheet({live:false, kind:'manage', title:'Gestisci', build(){
+    const all = rows(), q = norm(st.q), list = all.filter(r=>!q || norm(r.name).includes(q));
+    const n = st.sel.size;
+    const run = () => confirmBox('Eliminare '+n+(isR?(n===1?' ricetta?':' ricette?'):(n===1?' prodotto?':' prodotti?')), isR ? 'Vengono tolte dal ricettario, dal menù e dalla spesa. Non si può annullare.' : 'Vengono tolti dalle scorte. Le ricette non vengono toccate. Non si può annullare.', ()=>{
+      [...st.sel].forEach(id=>{ if (isR) purgeRecipe(id); else del('items', id); }); closeSheet(); toast(n+(n===1?' elemento eliminato':' elementi eliminati')); });
+    return [ navbar(isR?'Gestisci ricette':'Gestisci prodotti', lnk('Chiudi', closeSheet)),
+      h('div',{class:'sh-title'}, h('h2',{}, isR?'Elimina ricette':'Elimina prodotti'), h('div',{class:'rmeta'}, h('span',{}, 'Spunta quelle da togliere'))),
+      h('div',{class:'search'}, icon('search'), h('input',{type:'search', id:'mg-q', placeholder:'Cerca', value:st.q, 'aria-label':'Cerca', oninput:e=>{ st.q = e.target.value; const pos = e.target.selectionStart; drawSheet(); const i = document.getElementById('mg-q'); if (i){ i.focus(); try{ i.setSelectionRange(pos,pos); }catch(_){} } }})),
+      h('div',{class:'actions'}, h('button',{class:'btn sm', onclick:()=>{ const allOn = list.every(r=>st.sel.has(r.id)); list.forEach(r=>allOn ? st.sel.delete(r.id) : st.sel.add(r.id)); drawSheet(); }}, list.length && list.every(r=>st.sel.has(r.id)) ? 'Deseleziona tutte' : 'Seleziona tutte ('+list.length+')')),
+      list.length ? h('div',{class:'group'}, list.map(r=>h('label',{class:'cell', style:'cursor:pointer'}, h('input',{type:'checkbox', class:'check', checked:st.sel.has(r.id), 'aria-label':'Seleziona '+r.name, onchange:e=>{ e.target.checked ? st.sel.add(r.id) : st.sel.delete(r.id); const b = document.getElementById('mg-go'); if (b){ b.disabled = !st.sel.size; b.lastChild.textContent = 'Elimina'+(st.sel.size?' ('+st.sel.size+')':''); } }}), h('span',{class:'grow'}, h('span',{class:'t'}, r.name), r.sub?h('span',{class:'s'}, r.sub):null))))
+        : h('div',{class:'sec-f'}, 'Niente da mostrare.'),
+      h('button',{class:'btn big', id:'mg-go', style:'background:var(--red);color:#fff', disabled:!n, onclick:run}, icon('trash','sm'), 'Elimina'+(n?' ('+n+')':'')) ];
+  }});
+}
+
+/* ---------- guida nuova ---------- */
+const GUIDE_CH = [
+  {id:'inst', cat:'Primi passi', t:'Installare l\'app e cambiare l\'icona', since:'1.0.0', sum:'Icona sulla Home del telefono o del computer, a schermo intero.', steps:['Telefono: apri il sito dal browser e scegli "Aggiungi alla schermata Home" (iPhone) o "Installa app" (Android).','Computer: in Chrome o Edge clicca l\'icona di installazione a destra nella barra degli indirizzi.','L\'icona prende il colore scelto in Statistiche → Colore dell\'app.','Per cambiare l\'icona di un\'app già installata: disinstallala, riaprila dal sito, reinstallala e scegli di nuovo il colore.'], tip:'Per aggiornare l\'app: Statistiche → Aggiorna l\'app.', go:['Apri le impostazioni',()=>{ closeSheet(); location.hash='statistiche'; }]},
+  {id:'color', cat:'Primi passi', t:'Colori, chiaro/scuro e sfondi di stagione', since:'1.3.0', sum:'Cambia davvero l\'aspetto dell\'app.', steps:['Vai in Statistiche → Aspetto e avvisi.','Scegli il colore dell\'app: cambiano anche logo e barra del telefono.','Tema: automatico, chiaro o scuro.','Sfondo di stagione: automatico o scegli tu (neve, fiori, foglie…).'], go:['Scegli il colore',()=>{ closeSheet(); location.hash='statistiche'; }]},
+  {id:'rec-add', cat:'Ricette', t:'Aggiungere una ricetta', since:'1.0.0', sum:'A mano, da foto con l\'AI o da un link.', steps:['Nella scheda Ricette tocca "Nuova ricetta" per scrivere titolo, ingredienti con quantità e passaggi.','"Importa" legge una foto o un testo (serve l\'Assistente AI gratuito).','Un link condiviso da un amico si apre e lo salvi con un tocco.','Scrivi i tempi nei passaggi ("cuoci 20 minuti"): diventano un pulsante che avvia il timer.'], go:['Nuova ricetta',()=>openRecipeEditor()]},
+  {id:'rec-fold', cat:'Ricette', t:'Cartelle per le ricette', since:'1.7.0', sum:'Dolci, feste, veloci: raggruppa come vuoi.', steps:['In Ricette trovi le cartelle in alto: tocca "Nuova" per crearne una.','Apri una cartella e spunta le ricette da metterci dentro.','Tieni premuto o usa la matita per rinominarla, cambiare colore o eliminarla (le ricette restano).','In famiglia le cartelle si condividono insieme alle ricette.'], go:['Vai a Ricette',()=>{ closeSheet(); location.hash='ricette'; }]},
+  {id:'rec-del', cat:'Ricette', t:'Modificare o eliminare una ricetta', since:'1.8.0', sum:'Hai una versione nuova? Togli la vecchia in due tocchi.', steps:['Apri la ricetta e tocca "Elimina ricetta" in fondo (ti chiedo conferma).','Per correggerla invece tocca "Modifica" in alto.','Per toglierne tante insieme: in Ricette, in fondo, "Gestisci ed elimina ricette".','Eliminandola sparisce anche dal menù e dalla lista della spesa.'], tip:'Prima di eliminare tante cose puoi fare un backup da Statistiche.', go:['Gestisci le ricette',()=>openManage('recipes')]},
+  {id:'pan-add', cat:'Dispensa', t:'Mettere un prodotto in dispensa', since:'1.0.0', sum:'Scanner, voce, scontrino o a mano.', steps:['In Scorte tocca il + : scegli il modo che preferisci.','Scanner: inquadra il codice a barre, riconosco prodotto e scadenza.','A voce: "due latte e un chilo di farina".','Scontrino: una foto e li metto in dispensa tutti insieme (serve l\'Assistente AI).'], go:['Aggiungi ora',()=>openPantryChooser()]},
+  {id:'pan-sheet', cat:'Dispensa', t:'Foglio per il controllo dispensa', since:'1.8.0', sum:'Per chi comincia: compili con calma, poi carichi.', steps:['Scorte → + → Foglio per controllo dispensa.','Stampalo oppure scarica il file digitale (si apre con Excel o Fogli).','Scrivi un prodotto per riga: servono nome e quantità; marca, codice a barre e scadenza sono facoltativi.','Carica il file (o una foto del foglio): controlli l\'elenco e confermi. I codici a barre restano salvati per le prossime scansioni.'], tip:'Dopo un foglio compilato, il giro della dispensa si fa subito con lo scanner.', go:['Apri il foglio',()=>openSheetHub()]},
+  {id:'pan-exp', cat:'Dispensa', t:'Scadenze, confezioni aperte e freezer', since:'1.2.0', sum:'Ti avviso prima che qualcosa vada a male.', steps:['Ogni confezione ha la sua scadenza.','"Apri una" segna la confezione in uso e accorcia la scadenza.','Il freezer ricorda da quando è congelato.','Attiva gli avvisi in Statistiche per ricevere una notifica.'], go:['Vai alle scorte',()=>{ closeSheet(); location.hash='scorte'; }]},
+  {id:'pan-del', cat:'Dispensa', t:'Togliere un prodotto', since:'1.8.0', sum:'Finito, scaduto o inserito per sbaglio.', steps:['Apri il prodotto: "Finita" segna che è finito, "Elimina prodotto" in fondo lo toglie del tutto.','Per toglierne tanti: Scorte, in fondo, "Gestisci ed elimina prodotti".','Singole confezioni si tolgono da Modifica con la X.'], go:['Gestisci i prodotti',()=>openManage('items')]},
+  {id:'tim', cat:'Cucina', t:'Timer multipli e suonerie', since:'1.7.0', sum:'Quanti ne vuoi, ognuno col suo nome.', steps:['Tocca l\'icona del timer in alto in Oggi, oppure il tempo scritto in un passaggio.','Scegli un avvio rapido o crea un timer su misura con nome, minuti e secondi.','Ogni timer ha Pausa, +1 min e Togli.','Scegli suoneria, volume e vibrazione nella stessa schermata.','A telefono bloccato l\'avviso arriva come notifica con suono: tieni le notifiche del Ricettario attive e il volume alzato.'], go:['Apri i timer',()=>openTimers()]},
+  {id:'cook', cat:'Cucina', t:'Cucina passo passo', since:'1.1.0', sum:'Schermo sempre acceso, un passaggio alla volta.', steps:['Apri una ricetta e tocca "Cucina".','I passaggi si leggono grandi; il timer parte con un tocco.','A fine piatto "Scala le scorte" toglie quello che hai usato.'], go:['Vai a Ricette',()=>{ closeSheet(); location.hash='ricette'; }]},
+  {id:'menu', cat:'Spesa e menù', t:'Menù della settimana', since:'1.0.0', sum:'Pianifica i pasti, la spesa si prepara da sola.', steps:['Nella scheda Menù tocca un giorno e scegli la ricetta.','Oggi ti mostra il pasto del giorno, pronto da cucinare.','In famiglia si può votare il menù.','Per togliere un pasto: toccalo e scegli "Togli".'], go:['Apri il menù',()=>{ closeSheet(); location.hash='menu'; }]},
+  {id:'shop', cat:'Spesa e menù', t:'Lista della spesa condivisa', since:'1.6.0', sum:'In tempo reale con la famiglia.', steps:['La lista si compila da ciò che manca per ricette e menù; aggiungi anche cose tue.','Modalità supermercato: grandi pulsanti, tocca per mettere nel carrello.','Vedi chi ha preso cosa ("Preso da").','Fine spesa: tutto passa in dispensa con le scadenze.','Per togliere una riga usa il cestino; "Togli i presi" ripulisce il carrello.'], go:['Apri la spesa',()=>{ closeSheet(); location.hash='spesa'; }]},
+  {id:'fam', cat:'Famiglia e dati', t:'Famiglia: condividere tutto', since:'1.3.0', sum:'Stesse ricette, scorte e spesa per tutti.', steps:['In Statistiche → Famiglia crei la famiglia e ricevi un codice.','Lo mandi a chi vuoi: chi lo inserisce vede le stesse cose.','Ricette, scorte, menù, spesa e cartelle sono condivisi; i voti restano personali.'], go:['Apri Statistiche',()=>{ closeSheet(); location.hash='statistiche'; }]},
+  {id:'bak', cat:'Famiglia e dati', t:'Backup e ripristino', since:'1.5.0', sum:'Per stare tranquilli prima di grandi cambi.', steps:['Statistiche → Scarica un backup crea un file con tutto.','Per tornare indietro: Ripristina e scegli il file.','Le scorte si esportano anche in un foglio (CSV).'], go:['Apri Statistiche',()=>{ closeSheet(); location.hash='statistiche'; }]},
+  {id:'ai', cat:'Aiuti', t:'Assistente AI gratuito', since:'1.2.0', sum:'Importa ricette, leggi scontrini e fogli, chiedi allo chef.', steps:['Statistiche → Assistente AI: segui i passaggi per attivarlo gratis.','La chiave resta solo sul tuo dispositivo: non scriverla mai in file condivisi.','Se è spento, tutto il resto dell\'app funziona lo stesso.'], go:['Apri Statistiche',()=>{ closeSheet(); location.hash='statistiche'; }]}
+];
+const GD_CATS = ['Primi passi','Ricette','Dispensa','Cucina','Spesa e menù','Famiglia e dati','Aiuti'];
+const verCmp = (a,b) => { const x=a.split('.').map(Number), y=b.split('.').map(Number); for (let i=0;i<3;i++){ if ((x[i]||0)!==(y[i]||0)) return (x[i]||0)-(y[i]||0); } return 0; };
+function isNewCh(c){ return verCmp(c.since, '1.7.0') >= 0; }
+function openGuideChapter(id){
+  const c = GUIDE_CH.find(x=>x.id===id); if (!c) return openGuide(0);
+  openSheet({live:false, kind:'cap', title:c.t, build(){
+    return [ navbar('Guida', lnk('Indietro', ()=>openGuide(0, ''))),
+      h('div',{class:'sh-title'}, h('div',{class:'gd-kick'}, c.cat+(isNewCh(c)?' · Novità':'')), h('h2',{}, c.t), h('div',{class:'rmeta'}, h('span',{}, c.sum))),
+      h('ol',{class:'gd-ol big'}, c.steps.map(s=>h('li',{}, s))),
+      c.tip ? gdNote(c.tip) : null,
+      c.go ? h('button',{class:'btn fill big', onclick:c.go[1]}, 'Provalo ora: '+c.go[0]) : null,
+      h('div',{class:'sec-f'}, 'Capitolo introdotto nella versione '+c.since+'.') ];
+  }});
+}
+function openGuide(start, q0){
+  const st = {q: q0||''};
+  openSheet({live:false, kind:'guida', title:'Guida', build(){
+    const q = norm(st.q); const match = c => !q || norm(c.t+' '+c.sum+' '+c.steps.join(' ')+' '+c.cat).includes(q);
+    const row = c => h('button',{class:'cell chooser', onclick:()=>openGuideChapter(c.id)}, h('span',{class:'grow'}, h('span',{class:'t'}, c.t, isNewCh(c)?h('span',{class:'tag ok', style:'margin-left:8px'}, 'nuovo'):null), h('span',{class:'s'}, c.sum)), icon('chev','sm'));
+    const found = GUIDE_CH.filter(match);
+    return [ navbar('Guida', lnk('Chiudi', ()=>{ LSX.set(GD_KEY,'1'); closeSheet(); render(); })),
+      h('div',{class:'sh-title'}, h('h2',{}, 'Guida all\'uso'), h('div',{class:'rmeta'}, h('span',{}, 'Aggiornata alla versione '+APP_VERSION))),
+      h('div',{class:'search'}, icon('search'), h('input',{type:'search', id:'gd-q', placeholder:'Cerca nella guida', 'aria-label':'Cerca nella guida', value:st.q, oninput:e=>{ st.q = e.target.value; const pos = e.target.selectionStart; drawSheet(); const i = document.getElementById('gd-q'); if (i){ i.focus(); try{ i.setSelectionRange(pos,pos); }catch(_){} } }})),
+      q ? null : [
+        h('button',{class:'gd-hero', onclick:()=>openGuideTour(0)}, h('span',{class:'gdc-ic'}, icon('sparkle')), h('span',{class:'gdc-t'}, h('b',{}, 'Giro interattivo'), h('span',{}, 'Due minuti con prove da toccare: ricette, dispensa, spesa, menù, colori.')), icon('chev','sm')),
+        h('button',{class:'gd-hero alt', onclick:()=>openWhatsNew(true)}, h('span',{class:'gdc-ic'}, icon('bell')), h('span',{class:'gdc-t'}, h('b',{}, 'Novità della versione '+RELEASES[0].v), h('span',{}, RELEASES[0].title)), icon('chev','sm'))],
+      found.length ? GD_CATS.filter(cat=>found.some(c=>c.cat===cat)).map(cat=>[ h('div',{class:'sec-h'}, h('span',{}, cat)), h('div',{class:'group'}, found.filter(c=>c.cat===cat).map(row)) ])
+        : h('div',{class:'sec-f'}, 'Nessun argomento trovato. Prova con un\'altra parola.') ];
+  }});
+}
+
 /* ---------- views ---------- */
 const main = document.getElementById('main');
 function setBadge(id, n){ const b=document.getElementById(id); b.hidden=!n; b.textContent=n; }
@@ -2276,6 +2428,7 @@ function vRecipes(){
     collectionChips()));
   if (!list.length) out.push(emptyBox('search','Nessun risultato', S.f.show==='fav'?'Tocca la stella in una ricetta per aggiungerla alle preferite.':'Nessuna ricetta corrisponde ai filtri.'));
   else out.push(h('div',{class:'grid'+(viewPref('r')==='list'?' list':'')}, list.map(recipeCard)));
+  out.push(manageLink('recipes'));
   return out;
 }
 
@@ -2307,6 +2460,7 @@ function vPantry(){
     const items = list.filter(i=>(i.place||'Dispensa')===place); if (!items.length) continue;
     out.push(h('div',{class:'sec-h'}, h('span',{}, place), h('span',{}, items.length)), h('div',{class:'group withico'+(viewPref('p')==='grid'?' tiles':'')}, items.map(i=>pRow(i))));
   }
+  out.push(manageLink('items'));
   return out;
 }
 function pRow(it, showExp){
@@ -2515,7 +2669,8 @@ function openDetail(id, sv){
       steps.length?h('div',{class:'sec-h'}, h('span',{},'Preparazione')):null,
       steps.length?h('div',{class:'group'}, h('ol',{class:'steps'}, steps.map(t=>{ const ins=stepIngs(t, st.lines), m=stepMinutes(t);
         return h('li',{}, h('span',{}, t, (ins.length||m) ? h('span',{class:'schips'}, m?h('button',{type:'button', class:'schip t', 'aria-label':'Avvia un timer di '+nf.format(m)+' minuti', onclick:()=>{ addTimer(r.name+' · '+nf.format(m)+' min', m); toast('Timer avviato: '+nf.format(m)+' min'); }}, icon('timer','sm'), nf.format(m)+' min · avvia'):null, ins.map(L=>h('span',{class:'schip'}, L.ing.name+' · '+(L.qb?'q.b.':qtyText(L.n))))) : null)); }))):null,
-      ...journalBlock(id, r)
+      ...journalBlock(id, r),
+      delGroupBtn('Elimina ricetta', ()=>deleteRecipeAsk(id))
     ];
   }});
 }
@@ -2662,7 +2817,8 @@ function openItem(id){
       s.mode ? null : h('div',{class:'group withico'}, chefCell({item:id}, 'Chiedi allo chef', 'Come conservarlo, quanto dura, alternative')),
       expired.length ? h('button',{class:'btn red big', style:'background:var(--red-bg)', onclick:()=>toss(id, expired.map(l=>l.id))}, icon('trash','sm'), 'Butta '+(expired.length===1?'il prodotto scaduto':'i '+expired.length+' prodotti scaduti')) : null,
       (it.lots||[]).length ? [h('div',{class:'sec-h'}, h('span',{},'Confezioni')), h('div',{class:'group lots'}, op.map(l=>lotCell(l,'aperta')), sl.map(l=>lotCell(l,'chiusa')))] : null,
-      (it.barcodes||[]).length ? h('div',{class:'sec-f'}, 'Codici a barre: ', it.barcodes.map((c,i)=>[i?' ':'', h('span',{class:'code'}, c)])) : null
+      (it.barcodes||[]).length ? h('div',{class:'sec-f'}, 'Codici a barre: ', it.barcodes.map((c,i)=>[i?' ':'', h('span',{class:'code'}, c)])) : null,
+      s.mode ? null : delGroupBtn('Elimina prodotto', ()=>deleteItemAsk(id))
     ];
   }});
 }
@@ -3396,7 +3552,7 @@ function updateSplash(){
   m.replaceChildren(...[[Object.keys(S.recipes).length, (Object.keys(S.recipes).length===1?'ricetta':'ricette')+(ready?' · '+ready+(ready===1?' pronta':' pronte'):'')],[soon,'da usare presto'],[prod, prod===1?'prodotto':'prodotti']].map(([n,l])=>h('div',{}, h('b',{}, wait?'…':n), h('span',{}, l))));
   const al = alerts(), box = splash.querySelector('#sp-al'); if (box){ box.hidden = !al.length || wait; box.replaceChildren(h('span',{class:'aic'}, icon('bell','sm')), h('span',{}, h('b',{},'Da usare presto: '), al.slice(0,3).map(i=>i.leftover?i.name.replace(/^Avanzi · /,'avanzi di '):i.name).join(', ')+(al.length>3?' e altri '+(al.length-3):''))); }
 }
-function hideSplash(){ document.documentElement.classList.remove('splash-on'); if (!splash) return; const s = splash; splash = null; s.classList.add('out'); setTimeout(()=>s.remove(), 470); }
+function hideSplash(){ document.documentElement.classList.remove('splash-on'); if (!splash) return; const s = splash; splash = null; s.classList.add('out'); setTimeout(()=>s.remove(), 470); setTimeout(maybeWhatsNew, 900); }
 
 let tt; function toast(t){ const r=document.getElementById('toastRoot'); r.replaceChildren(h('div',{class:'toast', role:'status'}, t)); clearTimeout(tt); tt=setTimeout(()=>r.replaceChildren(),2600); }
 

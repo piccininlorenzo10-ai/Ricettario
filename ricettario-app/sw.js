@@ -1,6 +1,6 @@
 /* Offline support: the app's own files are network-first (always fresh when online, cached copy when offline);
    libraries and fonts from CDNs are cache-first. Data sync (Firestore) and AI calls are never cached here. */
-const V = 'rd-1.8.0';
+const V = 'rd-1.8.1';
 const CORE = ['./', 'index.html', 'app.js', 'boot.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 const CDN = /^https:\/\/(www\.gstatic\.com\/firebasejs\/|fonts\.googleapis\.com\/|fonts\.gstatic\.com\/|cdn\.jsdelivr\.net\/npm\/@zxing\/)/;
 
