@@ -2162,7 +2162,7 @@ function openSheetImport(initial, onDone){
       else if (txt.length){ const t = await txt[0].text(); const r = sheetRowsFromTable(parseCSV(t)); if (r===null) return fail('Non trovo la colonna "Prodotto": usa il foglio che scarichi da qui, senza cambiare le intestazioni.'); rows = r; st.fname = txt[0].name; }
       else if (imgs.length){
         const mock = window.__mockSheetAI;
-        if (!mock && !canAsk()){ const url = URL.createObjectURL(imgs[0]); openSheetTable(url); toast('AI spenta: trascrivi guardando la foto'); return; }
+        if (!mock && !canAsk()){ const small = await shrink(imgs[0], 1400); const url = URL.createObjectURL(small); openSheetTable(url); toast('AI spenta: trascrivi guardando la foto'); return; }
         if (!mock && !sampleImages) return fail('L\'AI collegata non riesce a leggere le foto. Compila la tabella nell\'app o carica il file digitale.');
         const max = mock ? 3 : Math.max(1, sampleMaxImages||1);
         const r = await (mock || askSheet)(imgs.slice(0, max)); const list = Array.isArray(r&&r.items) ? r.items : [];
@@ -2274,7 +2274,7 @@ function openSheetTable(photoUrl){
         h('table',{class:'fgtab'}, h('thead',{}, h('tr',{}, ['N.','Prodotto','Marca','Codice a barre','Quantità per conf.','Unità','Conf.','Dove','Scadenza','Scorta min.',''].map(x=>h('th',{scope:'col'}, x)))),
           h('tbody',{}, rows.map((r,i)=>h('tr',{},
             h('td',{class:'n'}, String(i+1)),
-            cell(r,'name',{type:'text','aria-label':'Prodotto riga '+(i+1), placeholder:'Es. Farina 00'}),
+            cell(r,'name',{type:'text','aria-label':'Prodotto riga '+(i+1), placeholder:i===0?'Es. Farina 00':''}),
             cell(r,'brand',{type:'text','aria-label':'Marca riga '+(i+1)}),
             cell(r,'code',{type:'text', inputmode:'numeric','aria-label':'Codice a barre riga '+(i+1), placeholder:'13 cifre'}),
             cell(r,'qty',{type:'number', inputmode:'decimal', min:'0', step:'any','aria-label':'Quantità per confezione riga '+(i+1)}),
