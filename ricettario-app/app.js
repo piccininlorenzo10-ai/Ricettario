@@ -1770,19 +1770,26 @@ ICONS.folder = '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1
 ICONS.bellring = '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0M3 9a9 9 0 0 1 3-5M21 9a9 9 0 0 0-3-5"/>';
 
 /* ---- suoni ---- */
-const SOUNDS = [['campanello','Campanello'],['dolce','Dolce'],['allarme','Allarme forte']];
+const SOUNDS = [['campanello','Campanello','Due note limpide'],['dolce','Dolce','Tre note che salgono'],['arpa','Arpa','Una scala veloce'],['gong','Gong','Suono profondo e lungo'],['sveglia','Sveglia','Bip bip bip'],['allarme','Allarme forte','Per cucine rumorose']];
 const soundPref = () => { const v = LSX.get('rd-sound'); return SOUNDS.some(s=>s[0]===v) ? v : 'campanello'; };
+const VOLS = [['basso','Basso',.35],['medio','Medio',.7],['alto','Alto',1]];
+const volPref = () => { const v = LSX.get('rd-vol'); return VOLS.some(x=>x[0]===v) ? v : 'alto'; };
+const volGain = () => (VOLS.find(x=>x[0]===volPref())||VOLS[2])[2];
+const vibPref = () => LSX.get('rd-vib') !== '0';
 function tone(freq, at, dur, type, vol){
   try {
     actx = actx || new (window.AudioContext||window.webkitAudioContext)(); if (actx.state==='suspended') actx.resume();
-    const o = actx.createOscillator(), g = actx.createGain(), t0 = actx.currentTime + at;
+    const o = actx.createOscillator(), g = actx.createGain(), t0 = actx.currentTime + at; const v = Math.max(.02, vol*volGain());
     o.type = type; o.frequency.value = freq;
-    g.gain.setValueAtTime(.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0+.02); g.gain.exponentialRampToValueAtTime(.0001, t0+dur);
+    g.gain.setValueAtTime(.0001, t0); g.gain.exponentialRampToValueAtTime(v, t0+.02); g.gain.exponentialRampToValueAtTime(.0001, t0+dur);
     o.connect(g).connect(actx.destination); o.start(t0); o.stop(t0+dur+.05);
   } catch(e){}
 }
 function playSound(kind){
   if (kind==='dolce'){ tone(523,0,.5,'sine',.3); tone(659,.22,.5,'sine',.3); tone(784,.44,.8,'sine',.3); }
+  else if (kind==='arpa'){ [392,494,587,784,988,1175].forEach((f,i)=>tone(f, i*.11, .55, 'triangle', .28)); }
+  else if (kind==='gong'){ tone(110,0,2.4,'sine',.55); tone(220,0,2,'sine',.3); tone(331,.01,1.4,'triangle',.14); }
+  else if (kind==='sveglia'){ for (let g=0;g<3;g++) for (let i=0;i<4;i++) tone(1760, g*.7+i*.11, .07, 'square', .16); }
   else if (kind==='allarme'){ for (let i=0;i<4;i++){ tone(i%2?988:740, i*.18, .16, 'square', .22); } }
   else { tone(1320,0,.9,'sine',.3); tone(880,.02,1.1,'sine',.3); tone(1320,.55,.9,'sine',.22); }
 }
@@ -1803,7 +1810,7 @@ function ringNow(){
   const now = Date.now();
   for (const t of TIMERS) if (t.ringing && now - (t.ringStart||now) > 120000) t.ringing = false;
   if (!TIMERS.some(t=>t.ringing)){ ringSync(); return; }
-  playSound(soundPref()); vibe([400,150,400,150,400]);
+  playSound(soundPref()); if (vibPref()) vibe([400,150,400,150,400]);
 }
 function ringSync(){
   const any = TIMERS.some(t=>t.ringing);
@@ -1863,7 +1870,7 @@ function timerChip(t){
   return h('div',{class:'timer'+(t.done?' ring':'')+(t.paused?' paused':''), 'data-timer':t.id},
     icon('timer','sm'), h('span',{class:'tl'}, t.label), h('b',{}, t.done?'Fatto!':fmtLeft(timerLeft(t))),
     t.done ? null : h('button',{class:'tb', 'aria-label':(t.paused?'Riprendi ':'Pausa ')+t.label, onclick:()=>{ if (t.paused){ t.end = Date.now()+t.left; t.paused=false; schedNotif(t); } else { t.left = t.end-Date.now(); t.paused=true; cancelSched(t); } redraw(); }}, t.paused?'▶':'❚❚'),
-    t.done ? null : h('button',{class:'tb', 'aria-label':'Un minuto in più a '+t.label, onclick:()=>{ if (t.paused) t.left += 60000; else { t.end += 60000; schedNotif(t); } saveTimers(); updateTimers(); }}, '+1'),
+    t.done ? null : h('button',{class:'tb', 'aria-label':'Un minuto in più a '+t.label, onclick:()=>{ if (t.paused) t.left += 60000; else { t.end += 60000; schedNotif(t); } t.total = (t.total||0)+60000; saveTimers(); updateTimers(); }}, '+1'),
     h('button',{class:'tb', 'aria-label':'Togli il timer '+t.label, onclick:()=>{ clearTimer(t); }}, '×'));
 }
 function drawTimerDock(){
@@ -1878,29 +1885,50 @@ function timerPicker(c, stepLabel){
 }
 
 /* ---- finestra "Timer" ---- */
-const TIMER_NAMES = ['Pasta','Uova sode','Forno','Riso','Riposo','Lievitazione','Tè','Caffè','Sugo'];
+const TIMER_PRESETS = [['Pasta',10],['Uova sode',8],['Riso',15],['Caffè',5],['Tè',4],['Pizza',12],['Forno',30],['Lievitazione',60]];
+function updateTimers(){
+  document.querySelectorAll('[data-timer]').forEach(el=>{ const t = TIMERS.find(x=>x.id===el.dataset.timer); if (!t) return; const b = el.querySelector('b'); if (b) b.textContent = t.done ? 'Fatto!' : fmtLeft(timerLeft(t));
+    const pr = el.querySelector('.tprog i'); if (pr) pr.style.transform = 'scaleX('+(t.done ? 0 : Math.max(0, Math.min(1, timerLeft(t)/(t.total||1))))+')'; });
+}
+function timerBig(t){
+  const redraw = () => { saveTimers(); if (cookState) drawCook(); drawTimerDock(); if (S.sheet && S.sheet.kind==='timers') drawSheet(); };
+  const frac = t.done ? 0 : Math.max(0, Math.min(1, timerLeft(t)/(t.total||1)));
+  return h('div',{class:'timer big'+(t.done?' ring':'')+(t.paused?' paused':''), 'data-timer':t.id},
+    h('div',{class:'tb-top'}, h('span',{class:'tl'}, t.label), h('b',{}, t.done?'Fatto!':fmtLeft(timerLeft(t)))),
+    h('div',{class:'tprog', 'aria-hidden':'true'}, h('i',{style:'transform:scaleX('+frac+')'})),
+    h('div',{class:'tb-act'},
+      t.done ? null : h('button',{class:'btn sm', 'aria-label':(t.paused?'Riprendi ':'Pausa ')+t.label, onclick:()=>{ if (t.paused){ t.end = Date.now()+t.left; t.paused=false; schedNotif(t); } else { t.left = t.end-Date.now(); t.paused=true; cancelSched(t); } redraw(); }}, t.paused?'Riprendi':'Pausa'),
+      t.done ? null : h('button',{class:'btn sm', 'aria-label':'Un minuto in più a '+t.label, onclick:()=>{ if (t.paused) t.left += 60000; else { t.end += 60000; schedNotif(t); } t.total = (t.total||0)+60000; saveTimers(); updateTimers(); }}, '+1 min'),
+      h('button',{class:'btn sm plain red', 'aria-label':'Togli il timer '+t.label, onclick:()=>{ clearTimer(t); }}, 'Togli')));
+}
 function openTimers(){
   const st = {label:'', min:10, sec:0};
   openSheet({live:false, kind:'timers', title:'Timer', build(){
-    const running = TIMERS;
     const readForm = () => { const l = document.getElementById('tm-label'), m = document.getElementById('tm-min'), s = document.getElementById('tm-sec'); if (l) st.label = l.value; if (m) st.min = Math.max(0, Math.min(999, Math.floor(+m.value||0))); if (s) st.sec = Math.max(0, Math.min(59, Math.floor(+s.value||0))); };
+    const go = (name, mins) => { addTimer(name, mins); vibe(8); drawSheet(); toast('Timer avviato: '+name); };
     const start = () => { readForm(); const total = st.min + st.sec/60; if (total <= 0){ toast('Scegli quanto deve durare'); return; }
-      const name = st.label.trim() || ((st.min?st.min+' min':'')+(st.sec?(st.min?' ':'')+st.sec+' s':'')); addTimer(name, total); st.label = ''; vibe(8); drawSheet(); toast('Timer avviato: '+name); };
+      const name = st.label.trim() || ((st.min?st.min+' min':'')+(st.sec?(st.min?' ':'')+st.sec+' s':'')); st.label = ''; go(name, total); };
+    const cur = soundPref();
     return [ navbar('Timer', lnk('Chiudi', closeSheet)),
       h('div',{class:'sh-title'}, h('h2',{},'Timer'), h('div',{class:'rmeta'}, h('span',{}, 'Quanti ne vuoi insieme, ognuno col suo nome'))),
+      TIMERS.length ? [ h('div',{class:'sec-h'}, h('span',{}, 'In corso'), h('span',{}, String(TIMERS.length))), h('div',{class:'tlist'}, TIMERS.map(timerBig)) ] : null,
+      h('div',{class:'sec-h'}, h('span',{}, 'Avvio rapido')),
+      h('div',{class:'tpresets'}, TIMER_PRESETS.map(([n,m])=>h('button',{class:'tpre', type:'button', onclick:()=>go(n, m)}, h('span',{class:'tpn'}, n), h('span',{class:'tpm'}, m+' min')))),
+      h('div',{class:'sec-h'}, h('span',{}, 'Timer su misura')),
       h('div',{class:'group'},
-        h('div',{class:'frow stackf'}, h('label',{for:'tm-label'},'Nome del timer'), h('input',{type:'text', id:'tm-label', maxlength:40, placeholder:'Es. Pasta, Torta in forno', value:st.label, oninput:e=>{ st.label = e.target.value; }})),
-        h('div',{class:'cell chiprow scroll'}, TIMER_NAMES.map(n=>h('button',{type:'button', class:'chip', onclick:()=>{ readForm(); st.label = n; drawSheet(); }}, n))),
+        h('div',{class:'frow stackf'}, h('label',{for:'tm-label'},'Nome del timer'), h('input',{type:'text', id:'tm-label', maxlength:40, placeholder:'Es. Torta in forno', value:st.label, oninput:e=>{ st.label = e.target.value; }})),
         h('div',{class:'cell tdur'}, h('div',{class:'frow stackf'}, h('label',{for:'tm-min'},'Minuti'), h('input',{type:'number', inputmode:'numeric', min:0, max:999, id:'tm-min', value:String(st.min)})),
           h('div',{class:'frow stackf'}, h('label',{for:'tm-sec'},'Secondi'), h('input',{type:'number', inputmode:'numeric', min:0, max:59, id:'tm-sec', value:String(st.sec)}))),
-        h('div',{class:'cell chiprow scroll'}, [1,3,5,8,10,15,20,30,45,60,90].map(m=>h('button',{type:'button', class:'chip', 'aria-pressed':String(st.min===m && !st.sec), onclick:()=>{ readForm(); st.min = m; st.sec = 0; drawSheet(); }}, m+' min')))),
+        h('div',{class:'cell chiprow scroll'}, [1,3,5,10,15,20,30,45,60,90].map(m=>h('button',{type:'button', class:'chip', 'aria-pressed':String(st.min===m && !st.sec), onclick:()=>{ readForm(); st.min = m; st.sec = 0; drawSheet(); }}, m+' min')))),
       h('button',{class:'btn fill big', onclick:start}, icon('timer','sm'), 'Avvia timer'),
-      h('div',{class:'sec-h'}, h('span',{}, 'In corso'), h('span',{}, String(running.length))),
-      running.length ? h('div',{class:'timers tlist'}, running.map(timerChip)) : h('p',{class:'sec-f'}, 'Nessun timer attivo. Puoi avviarne quanti vuoi: la suoneria parte da sola alla fine.'),
       h('div',{class:'sec-h'}, h('span',{}, 'Suoneria')),
-      h('div',{class:'group'}, SOUNDS.map(([k,l])=>h('div',{class:'cell'}, h('button',{class:'grow t', role:'radio', 'aria-checked':String(soundPref()===k), style:'text-align:left;background:none;border:0;padding:0;min-height:44px;font:inherit;color:inherit', onclick:()=>{ LSX.set('rd-sound', k); playSound(k); drawSheet(); }}, (soundPref()===k?'✓ ':'')+l),
+      h('div',{class:'group', role:'radiogroup', 'aria-label':'Suoneria'}, SOUNDS.map(([k,l,d])=>h('div',{class:'cell'},
+        h('button',{class:'grow sndrow', role:'radio', 'aria-checked':String(cur===k), onclick:()=>{ LSX.set('rd-sound', k); playSound(k); drawSheet(); }}, h('span',{class:'snd-dot'}), h('span',{class:'sndtx'}, h('span',{class:'t'}, l), h('span',{class:'s'}, d))),
         h('button',{class:'btn sm', 'aria-label':'Ascolta '+l, onclick:()=>playSound(k)}, 'Ascolta')))),
-      h('p',{class:'sec-f'}, 'Alla fine il telefono suona e vibra finché non premi Ferma. Se chiudi l\'app o spegni lo schermo, l\'avviso può arrivare come notifica: dipende dal telefono. Per essere sicuro, lascia l\'app aperta mentre cucini.') ];
+      h('div',{class:'group'},
+        h('div',{class:'cell'}, h('span',{class:'grow t'}, 'Volume'), h('div',{class:'seg mini', role:'group', 'aria-label':'Volume'}, VOLS.map(([k,l])=>h('button',{'aria-pressed':String(volPref()===k), onclick:()=>{ LSX.set('rd-vol', k); playSound(soundPref()); drawSheet(); }}, l)))),
+        h('label',{class:'cell', style:'cursor:pointer'}, h('input',{type:'checkbox', class:'check', checked:vibPref(), onchange:e=>{ LSX.set('rd-vib', e.target.checked?null:'0'); if (e.target.checked) vibe(200); }}), h('span',{class:'grow'}, h('span',{class:'t'}, 'Vibrazione'), h('span',{class:'s'}, 'Insieme al suono, se il telefono la permette')))),
+      h('p',{class:'sec-f'}, 'Alla fine il telefono suona e vibra finché non premi Ferma. Se blocchi lo schermo o passi a un\'altra app, l\'avviso arriva come notifica con suono: dipende dalle impostazioni del telefono (controlla che le notifiche del Ricettario siano attive e il volume alzato).') ];
   }});
 }
 function timerCard(){
@@ -1915,8 +1943,12 @@ setTimeout(()=>{ if (TIMERS.length){ drawTimerDock(); ringSync(); } }, 1500);
 /* ---- cartelle ---- */
 const FOLDER_SUGG = ['Dolci','Antipasti','Primi','Secondi','Contorni','Veloci','Feste','Natale','Light','Da provare'];
 const FOLDER_HUES = [208,150,32,340,270,12,185,95];
-const fmeta = () => { try { const o = JSON.parse(LSX.get('rd-folders')||'{}'); return {list:Array.isArray(o.list)?o.list:[], hue:o.hue&&typeof o.hue==='object'?o.hue:{}}; } catch(e){ return {list:[],hue:{}}; } };
-const fsave = m => LSX.set('rd-folders', JSON.stringify(m));
+const fmetaLocal = () => { try { const o = JSON.parse(LSX.get('rd-folders')||'{}'); return {list:Array.isArray(o.list)?o.list:[], hue:o.hue&&typeof o.hue==='object'?o.hue:{}}; } catch(e){ return {list:[],hue:{}}; } };
+const fmeta = () => { const a = (S.plan && S.plan.folders) || {}; const l = fmetaLocal();
+  return {list:[...new Set([...(Array.isArray(a.list)?a.list:[]), ...l.list])], hue:{...l.hue, ...(a.hue&&typeof a.hue==='object'?a.hue:{})}}; };
+const fsave = m => { S.plan.folders = {list:m.list, hue:m.hue}; savePlan(); LSX.set('rd-folders', null); };
+/* le cartelle vuote e i colori viaggiano con il resto dei dati: anche in famiglia */
+setTimeout(()=>{ try { const l = fmetaLocal(); if (S.mode!=='loading' && (l.list.length || Object.keys(l.hue).length)) fsave(fmeta()); } catch(e){} }, 3000);
 const folderNames = () => [...new Set([...allCollections(), ...fmeta().list])].sort((a,b)=>a.localeCompare(b,'it'));
 const folderHue = n => { const m = fmeta(); if (m.hue[n]!=null) return m.hue[n]; if (HUE[n]!=null) return HUE[n]; let x = 0; for (const c of n) x = (x*31+c.charCodeAt(0))%360; return x; };
 const folderCount = n => Object.values(S.recipes).filter(r=>(r.cols||[]).includes(n)).length;
@@ -1989,6 +2021,188 @@ function openCollections(id){
         h('div',{class:'cell'}, h('span',{style:'color:var(--accent);display:grid'}, icon('plus')),
           h('input',{type:'text', id:'col-new', placeholder:'Nuova cartella (es. Natale)', 'aria-label':'Nuova cartella', style:'flex:1;border:0;background:transparent;outline:0;padding:6px 0;min-width:0', onkeydown:e=>{ if (e.key==='Enter') add(); }}),
           h('button',{class:'btn sm', onclick:add},'Crea'))) ];
+  }});
+}
+
+/* ---------- v1.8 Scorte: menu "+" e Foglio per il controllo dispensa ---------- */
+const SHEET_COLS = ['Prodotto','Marca','Codice a barre','Quantità per confezione','Unità','Confezioni','Dove','Scadenza','Scorta minima'];
+const SHEET_EXAMPLES = [['Esempio: Farina 00','Marca a piacere','8001234567890','1000','g','2','Dispensa','31/12/2027','1000'],['Esempio: Latte','','','1000','ml','1','Frigo','15/12/2026','']];
+function parseCSV(text){
+  text = String(text||'').replace(/^﻿/, '');
+  const first = text.split(/\r?\n/).find(l=>l.trim()) || '';
+  const cnt = c => (first.match(new RegExp(c==='\t'?'\\t':'\\'+c,'g'))||[]).length;
+  const sep = cnt(';')>=cnt(',') && cnt(';')>=cnt('\t') ? ';' : (cnt('\t')>cnt(',') ? '\t' : ',');
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i=0;i<text.length;i++){
+    const c = text[i];
+    if (q){ if (c==='"'){ if (text[i+1]==='"'){ cur+='"'; i++; } else q=false; } else cur+=c; }
+    else if (c==='"') q = true;
+    else if (c===sep){ row.push(cur); cur=''; }
+    else if (c==='\n' || c==='\r'){ if (c==='\r' && text[i+1]==='\n') i++; row.push(cur); cur=''; if (row.some(x=>x.trim())) rows.push(row); row=[]; }
+    else cur+=c;
+  }
+  row.push(cur); if (row.some(x=>x.trim())) rows.push(row);
+  return rows;
+}
+function parseDateIT(s){
+  s = String(s||'').trim(); if (!s) return '';
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); let d, mo, y;
+  if (m){ y=+m[1]; mo=+m[2]; d=+m[3]; }
+  else { m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/); if (!m) return ''; d=+m[1]; mo=+m[2]; y=+m[3]; if (y<100) y+=2000; }
+  if (mo<1||mo>12||d<1||d>31) return '';
+  return y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+}
+function sheetRowsFromTable(rows){
+  if (!rows.length) return [];
+  const key = s => norm(s).replace(/[^a-z]/g,'');
+  const head = rows[0].map(key);
+  const col = (...names) => head.findIndex(h=>names.some(n=>h.startsWith(n)));
+  const ix = {name:col('prodotto','nome','ingrediente'), brand:col('marca'), code:col('codice','barcode','ean'), qty:col('quantitaperconf','quantit','contenuto','grammatura','peso'), unit:col('unit','um'), packs:col('confezioni','conf','pezzi','numero'), place:col('dove','luogo','posto'), exp:col('scadenza'), min:col('scortaminima','minimo','min')};
+  if (ix.name<0) return null;
+  const idx = itemIndex(); const out = [];
+  for (const r of rows.slice(1)){
+    const g = k => ix[k]>=0 ? String(r[ix[k]]||'').trim() : '';
+    const name = g('name'); if (!name || /^esempio/i.test(name)) continue;
+    let unit = norm(g('unit')).replace(/[^a-z]/g,''); const mult = {kg:1000, l:1000, lt:1000, litro:1000, litri:1000, grammi:1, g:1, gr:1, ml:1, pz:1, pezzi:1, pezzo:1}; 
+    let qty = num(g('qty').replace(',','.')); const umap = {kg:'g', g:'g', gr:'g', grammi:'g', l:'ml', lt:'ml', litro:'ml', litri:'ml', ml:'ml', pz:'pz', pezzi:'pz', pezzo:'pz'};
+    const u2 = umap[unit] || 'pz'; if (unit && mult[unit]) qty = qty*mult[unit]; unit = u2;
+    const code = codeKey(g('code')) ? g('code').replace(/\D/g,'') : '';
+    const placeRaw = g('place'); const place = placesList().find(p=>norm(p)===norm(placeRaw)) || 'Dispensa';
+    let packs = Math.round(num(g('packs').replace(',','.'))); if (!packs && (qty>0 || g('packs')==='')) packs = 1; 
+    const byCode = code ? byBarcode(code) : null; const m = byCode || findItem(name, idx); const okM = m && !m.leftover && m.unit===unit ? m : (byCode||null);
+    if (!qty) qty = unit==='pz' ? 1 : (okM ? num(okM.packSize) : 0) || '';
+    out.push({on:true, name:name.slice(0,60), brand:g('brand').slice(0,40), code, qty, unit:okM?okM.unit:unit, packs, place:okM&&!placeRaw?okM.place||'Dispensa':place, exp:parseDateIT(g('exp')), min:num(g('min').replace(',','.'))||'', match:okM?okM.id:null});
+  }
+  return out;
+}
+async function askSheet(files){
+  const prompt = 'Le foto mostrano un "foglio per il controllo della dispensa" compilato a mano o stampato da un\'app italiana: una tabella con colonne Prodotto, Marca, Codice a barre, Quantità per confezione, Unità, Confezioni, Dove, Scadenza (gg/mm/aaaa), Scorta minima.\n' +
+    'Leggi ogni riga compilata e rispondi SOLO con JSON: {"items":[{"name":"","brand":"","code":"solo cifre del codice a barre o stringa vuota","qty":numero (contenuto di UNA confezione, in g/ml/pz; converti kg e l),"unit":"g"|"ml"|"pz","packs":numero di confezioni (minimo 1),"place":"Dispensa"|"Frigo"|"Freezer","expiry":"AAAA-MM-GG o stringa vuota","min":numero o 0}]}.\n' +
+    'Salta le righe vuote e quelle che iniziano con "Esempio". Non inventare quello che non leggi.';
+  const imgs = []; for (const f of files.slice(0,3)) imgs.push(await shrink(f, 1800));
+  return await sample.json(prompt, {images:imgs, modelTier:'default'});
+}
+function sheetPrintHTML(rows){
+  const n = rows || 22;
+  const esc = s => String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const w = [4,20,12,16,9,6,8,9,11,7];
+  const head = ['N.','Prodotto','Marca','Codice a barre','Quantità per conf.','Unità','Conf.','Dove','Scadenza','Min.'];
+  const body = Array.from({length:n}, (_,i)=>'<tr><td class="n">'+(i+1)+'</td>'+head.slice(1).map(()=>'<td></td>').join('')+'</tr>').join('');
+  return '<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Foglio controllo dispensa</title><style>' +
+    '@page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}body{font:12px/1.4 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#111;margin:0}' +
+    'h1{font-size:20px;margin:0 0 2px}p{margin:0 0 6px;color:#333}.meta{display:flex;gap:24px;margin:6px 0 8px}.meta span{border-bottom:1px solid #111;min-width:200px;display:inline-block}' +
+    'table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid #444;padding:0 5px;height:8.4mm;vertical-align:middle;overflow:hidden}th{background:#eee;font-size:10.5px;text-align:left;height:auto;padding:4px 5px}' +
+    'td.n{text-align:center;color:#777;font-size:.75rem}.tips{font-size:10.5px;color:#444;margin-top:6px}</style></head><body>' +
+    '<h1>Foglio per il controllo della dispensa</h1><p>Scrivi un prodotto per riga, in stampatello. Il codice a barre è il numero sotto le righe nere sulla confezione (facoltativo, ma permette di riconoscere il prodotto alla scansione). Quantità per confezione: il contenuto di UNA confezione (es. 500 g, 1 l, 6 pz).</p>' +
+    '<div class="meta"><div>Data: <span></span></div><div>Compilato da: <span></span></div></div>' +
+    '<table><colgroup>'+w.map(x=>'<col style="width:'+x+'%">').join('')+'</colgroup><thead><tr>'+head.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table>' +
+    '<div class="tips">Unità: g, kg, ml, l oppure pz · Dove: Dispensa, Frigo o Freezer · Scadenza: gg/mm/aaaa · Poi apri Ricettario e Dispensa → Scorte → + → Foglio per controllo dispensa → Carica il foglio (anche con una foto).</div>' +
+    '</body></html>';
+}
+function printSheet(){
+  try {
+    const old = document.getElementById('printFrame'); if (old) old.remove();
+    const f = document.createElement('iframe'); f.id = 'printFrame'; f.setAttribute('aria-hidden','true'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+    f.srcdoc = sheetPrintHTML(); document.body.append(f);
+    f.onload = () => { setTimeout(()=>{ try { f.contentWindow.focus(); f.contentWindow.print(); } catch(e){ toast('Non riesco ad aprire la stampa: scarica il foglio digitale'); } }, 250); };
+  } catch(e){ toast('Non riesco ad aprire la stampa: scarica il foglio digitale'); }
+}
+function downloadSheetCSV(){
+  const rows = [SHEET_COLS, ...SHEET_EXAMPLES];
+  saveFile('foglio-controllo-dispensa.csv', '﻿'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n'), 'Foglio scaricato: aprilo con Excel o Fogli, compilalo e poi caricalo qui');
+}
+function openSheetImport(initial){
+  const st = {phase:initial&&initial.length?'ready':'pick', rows:initial||[], err:'', fname:''};
+  const fromFiles = async files => {
+    if (!files.length) return;
+    const imgs = files.filter(f=>/^image\//.test(f.type)), txt = files.filter(f=>!/^image\//.test(f.type));
+    st.phase = 'reading'; drawSheet();
+    try {
+      let rows = [];
+      if (txt.length){ const t = await txt[0].text(); const r = sheetRowsFromTable(parseCSV(t)); if (r===null){ st.phase='error'; st.err='Non trovo la colonna "Prodotto": usa il foglio che scarichi da qui, senza cambiare le intestazioni.'; drawSheet(); return; } rows = r; st.fname = txt[0].name; }
+      else if (imgs.length){
+        if (!canAsk()){ st.phase='error'; st.err='Per leggere la foto serve l\'Assistente AI (gratis): attivalo in Statistiche. Oppure carica il foglio digitale (.csv).'; drawSheet(); return; }
+        const r = await askSheet(imgs); const idx = itemIndex(); const list = Array.isArray(r&&r.items) ? r.items : [];
+        const header = [SHEET_COLS]; 
+        rows = sheetRowsFromTable([SHEET_COLS, ...list.filter(x=>x&&String(x.name||'').trim()).slice(0,120).map(x=>[x.name,x.brand||'',x.code||'',x.qty||'',x.unit||'',x.packs||1,x.place||'',x.expiry||'',x.min||''])]) || [];
+        st.fname = 'foto';
+      }
+      st.rows = rows; st.phase = rows.length ? 'ready' : 'empty';
+    } catch(e){ st.phase='error'; st.err = typeof askErr==='function' ? askErr(e) : 'Non sono riuscito a leggere il file'; }
+    drawSheet();
+  };
+  const addAll = () => {
+    const rows = st.rows.filter(r=>r.on && r.name.trim()); if (!rows.length){ toast('Niente da aggiungere'); return; }
+    for (const r of rows){ if (r.packs>0 && !(num(r.qty)>0)){ toast('Manca il contenuto di "'+r.name+'"'); return; } }
+    let nNew = 0, nOld = 0;
+    for (const r of rows){
+      let id = r.match && S.items[r.match] ? r.match : null;
+      if (!id && r.code){ const b = byBarcode(r.code); if (b) id = b.id; }
+      if (!id){ const f = findItem(r.name, itemIndex()); if (f && f.unit===r.unit && !f.leftover) id = f.id; }
+      const size = num(r.qty);
+      if (id){ const c = clone(S.items[id]); let ch = false;
+        if (r.code && !(c.barcodes||[]).some(b=>codeKey(b)===codeKey(r.code))){ c.barcodes = [...(c.barcodes||[]), r.code]; ch = true; }
+        if (r.brand && !c.brand){ c.brand = r.brand; ch = true; }
+        if (num(r.min)>0 && num(r.min)!==num(c.min)){ c.min = num(r.min); ch = true; }
+        if (r.place && c.place!==r.place && !(c.lots||[]).length){ c.place = r.place; ch = true; }
+        if (ch) put('items', id, c); nOld++; }
+      else { id = uid(); put('items', id, {name:r.name.trim(), brand:r.brand||'', unit:r.unit, packSize:size||0, min:num(r.min)||0, place:r.place||'Dispensa', openDays:0, barcodes:r.code?[r.code]:[], img:'', lots:[]}); nNew++; }
+      if (r.packs>0 && size>0) addPacks(id, r.packs, size, r.exp);
+    }
+    closeSheet(); toast(rows.length+(rows.length===1?' prodotto messo':' prodotti messi')+' in dispensa'+(nNew?' · '+nNew+(nNew===1?' nuovo':' nuovi'):''));
+  };
+  openSheet({live:false, kind:'foglio-import', title:'Carica foglio', build(){
+    const out = [ navbar('Carica il foglio', lnk('Annulla', closeSheet)), h('div',{class:'sh-title'}, h('h2',{},'Carica il foglio compilato')) ];
+    const file = h('input',{type:'file', accept:'.csv,.tsv,.txt,text/csv,text/plain,image/*', multiple:true, hidden:true, id:'fg-file', onchange:e=>{ const f=[...(e.target.files||[])]; e.target.value=''; fromFiles(f); }});
+    if (st.phase==='pick' || st.phase==='empty' || st.phase==='error'){
+      out.push(h('p',{style:'margin:0;color:var(--ink2)'}, 'Scegli il foglio digitale che hai compilato (file .csv) oppure una foto del foglio stampato: ti faccio controllare tutto prima di metterlo in dispensa.'));
+      if (st.phase==='empty') out.push(h('div',{class:'note warn',style:'margin:0'}, h('span',{},'Non ho trovato righe compilate. Controlla che i prodotti siano scritti sotto la colonna "Prodotto".')));
+      if (st.phase==='error') out.push(h('div',{class:'note warn',style:'margin:0'}, h('span',{}, st.err)));
+      out.push(file, h('button',{class:'btn fill big', onclick:()=>document.getElementById('fg-file').click()}, icon('plus','sm'), 'Scegli il file o la foto'));
+    }
+    if (st.phase==='reading') out.push(h('div',{class:'status'}, h('span',{class:'spin'}), 'Leggo il foglio…'));
+    if (st.phase==='ready'){
+      const on = st.rows.filter(r=>r.on).length;
+      out.push(h('div',{class:'rmeta'}, h('span',{}, st.rows.length+(st.rows.length===1?' prodotto':' prodotti')), st.fname?h('span',{},st.fname):null, h('span',{}, st.rows.filter(r=>r.code).length+' con codice a barre')));
+      out.push(h('div',{class:'rcl'}, st.rows.map(r=>h('div',{class:'rcrow'+(r.on?'':' off')},
+        h('div',{class:'rctop'}, h('input',{type:'checkbox', class:'check', checked:r.on, 'aria-label':'Includi '+r.name, onchange:e=>{ r.on=e.target.checked; drawSheet(); }}),
+          h('input',{type:'text', class:'rcname', value:r.name, 'aria-label':'Nome', oninput:e=>{ r.name=e.target.value; r.match=null; }}),
+          h('span',{class:'tag '+(r.match?'ok':'plain')}, r.match?'in dispensa':'nuovo')),
+        h('div',{class:'rcgrid'},
+          h('label',{class:'wide'}, h('span',{},'Codice a barre'), h('input',{type:'text', inputmode:'numeric', value:r.code, oninput:e=>{ r.code=e.target.value.replace(/\D/g,''); }})),
+          h('label',{}, h('span',{},'Conf.'), h('input',{type:'number', min:'0', step:'1', inputmode:'numeric', value:String(r.packs), oninput:e=>{ r.packs=Math.max(0,Math.round(num(e.target.value))); }})),
+          h('label',{}, h('span',{},'Contenuto'), h('input',{type:'number', min:'0', step:'any', inputmode:'decimal', value:String(r.qty), placeholder:'?', oninput:e=>{ r.qty=e.target.value; }})),
+          h('label',{}, h('span',{},'Unità'), h('select',{onchange:e=>{ r.unit=e.target.value; r.match=null; }}, ['g','ml','pz'].map(u=>h('option',{value:u, selected:r.unit===u}, u)))),
+          h('label',{}, h('span',{},'Dove'), h('select',{onchange:e=>{ r.place=e.target.value; }}, placesFor(r.place).map(p=>h('option',{value:p, selected:r.place===p}, p)))),
+          h('label',{class:'wide'}, h('span',{},'Scadenza'), h('input',{type:'date', value:r.exp, oninput:e=>{ r.exp=e.target.value; }})))))));
+      out.push(h('button',{class:'btn fill big', onclick:addAll}, icon('box','sm'), 'Metti in dispensa'+(on?' ('+on+')':'')));
+    }
+    return out;
+  }});
+}
+function openSheetHub(){
+  openSheet({live:false, kind:'foglio', title:'Foglio dispensa', build(){
+    const step = (n, title, sub, ...btns) => h('div',{class:'group'}, h('div',{class:'cell'}, h('span',{class:'stepn'}, String(n)), h('span',{class:'grow'}, h('span',{class:'t'}, title), h('span',{class:'s'}, sub))), btns.length ? h('div',{class:'cell btnrow'}, ...btns) : null);
+    return [ navbar('Foglio dispensa', lnk('Chiudi', closeSheet)),
+      h('div',{class:'sh-title'}, h('h2',{},'Foglio per il controllo dispensa'), h('div',{class:'rmeta'}, h('span',{}, 'Compila con calma, senza telefono in mano'))),
+      h('p',{style:'margin:0;color:var(--ink2)'}, 'Un foglio con tutti i campi, anche il codice a barre: lo compili a casa, poi lo carichi e i prodotti compaiono in dispensa. Il codice a barre serve per riconoscerli subito alla prossima scansione.'),
+      step(1, 'Prendi il foglio', 'Stampalo e compilalo a penna, oppure scaricalo e riempilo al computer (Excel o Fogli).',
+        h('button',{class:'btn', onclick:printSheet}, icon('doc','sm'), 'Stampa il foglio'), h('button',{class:'btn', onclick:downloadSheetCSV}, icon('download','sm'), 'Scarica digitale (.csv)')),
+      step(2, 'Compilalo', 'Un prodotto per riga. Servono solo il nome e la quantità: il resto (marca, codice, scadenza) è facoltativo.'),
+      step(3, 'Caricalo', 'Scegli il file compilato, oppure fotografa il foglio stampato: controlli l’elenco e confermi.',
+        h('button',{class:'btn fill', onclick:()=>openSheetImport()}, icon('plus','sm'), 'Carica il foglio')) ];
+  }});
+}
+function openPantryChooser(){
+  openSheet({live:false, kind:'chooser', title:'Aggiungi', build(){
+    const row = (ic, t, s, fn) => h('button',{class:'cell chooser', onclick:fn}, h('span',{class:'fic'}, icon(ic)), h('span',{class:'grow'}, h('span',{class:'t'}, t), h('span',{class:'s'}, s)), icon('chev','sm'));
+    return [ navbar('Aggiungi', lnk('Chiudi', closeSheet)), h('div',{class:'sh-title'}, h('h2',{},'Cosa vuoi aggiungere?')),
+      h('div',{class:'group'},
+        row('plus','Un prodotto','Scrivi nome, quantità e scadenza', ()=>openItemEditor()),
+        row('scan','Scansiona un codice a barre','Lo riconosco e leggo anche la scadenza', ()=>openScan()),
+        row('mic','A voce','Detta cosa hai comprato', ()=>openVoiceAdd()),
+        row('photo','Dallo scontrino','Fotografa lo scontrino della spesa', ()=>openReceipt())),
+      h('div',{class:'group'}, row('doc','Foglio per controllo dispensa','Stampa o scarica, compila con calma, poi caricalo', ()=>openSheetHub())) ];
   }});
 }
 
@@ -2071,9 +2285,9 @@ function vPantry(){
   const q = norm(S.pq);
   const list = all.filter(i=>(!q || norm(i.name).includes(q) || norm(i.brand).includes(q)) &&
     (!S.pf || (S.pf==='soon'&&itemFlag(i)==='warn') || (S.pf==='gone'&&itemFlag(i)==='bad') || (S.pf==='low'&&isLow(i))));
-  const out = [ ltitle('Scorte', h('button',{class:'circ', 'aria-label':'Aggiungi a voce o scrivendo', title:'Aggiungi a voce', onclick:()=>openVoiceAdd()}, icon('mic','sm')), h('button',{class:'circ solid', 'aria-label':'Aggiungi ingrediente', onclick:()=>openItemEditor()}, icon('plus','sm'))), ...notes() ];
+  const out = [ ltitle('Scorte', h('button',{class:'circ', 'aria-label':'Aggiungi a voce o scrivendo', title:'Aggiungi a voce', onclick:()=>openVoiceAdd()}, icon('mic','sm')), h('button',{class:'circ solid', 'aria-label':'Aggiungi alla dispensa', onclick:()=>openPantryChooser()}, icon('plus','sm'))), ...notes() ];
   if (!all.length){ out.push(emptyBox('box','La dispensa è vuota','Scansiona il codice a barre di un prodotto: lo riconosco e leggo anche la scadenza.',
-    h('button',{class:'btn fill', onclick:()=>openScan()}, icon('scan','sm'),'Scansiona'), h('button',{class:'btn', onclick:()=>openItemEditor()},'Aggiungi a mano'))); return out; }
+    h('button',{class:'btn fill', onclick:()=>openScan()}, icon('scan','sm'),'Scansiona'), h('button',{class:'btn', onclick:()=>openItemEditor()},'Aggiungi a mano'), h('button',{class:'btn', onclick:()=>openSheetHub()},'Foglio dispensa'))); return out; }
   const w = (key, n, label, cls, kick) => h('button',{class:'widget '+cls, 'aria-pressed':String(S.pf===key), onclick:()=>{ S.pf = S.pf===key?'':key; render(); }}, h('span',{class:'k'}, kick), h('span',{class:'n'}, n), h('span',{class:'l'}, label));
   out.push(h('div',{class:'widgets'},
     w('gone', gone.length, gone.length===1?'prodotto scaduto':'prodotti scaduti', gone.length?'bad':'plain', 'Scaduti'),
@@ -3136,7 +3350,8 @@ const BRAND_SVG = '<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGrad
 let splash = null;
 function greet(){ const x=new Date().getHours(); return x<6?'Buonanotte':x<13?'Buongiorno':x<18?'Buon pomeriggio':'Buonasera'; }
 function showSplash(){
-  try { const t = +localStorage.getItem('rd-splash-t')||0; if (Date.now()-t < 4*3600e3) return; localStorage.setItem('rd-splash-t', String(Date.now())); } catch(e){}
+  try { if (localStorage.getItem('rd-splash-off')==='1' || sessionStorage.getItem('rd-splash-seen')==='1') return; sessionStorage.setItem('rd-splash-seen','1'); } catch(e){}
+  document.documentElement.classList.add('splash-on');
   const logo = h('span',{class:'logo'}); logo.innerHTML = BRAND_SVG;
   const bubs = [[14,8,90,0],[78,14,60,2],[8,70,120,4],[82,72,80,1],[48,90,50,3],[60,4,40,5]].map(([x,y,s,d])=>h('span',{class:'bub', style:'left:'+x+'%;top:'+y+'%;width:'+s+'px;height:'+s+'px;animation-delay:-'+d+'s'}));
   splash = h('div',{class:'splash', role:'dialog', 'aria-modal':'true', 'aria-label':'Benvenuto'}, bubs,
@@ -3181,7 +3396,7 @@ function updateSplash(){
   m.replaceChildren(...[[Object.keys(S.recipes).length, (Object.keys(S.recipes).length===1?'ricetta':'ricette')+(ready?' · '+ready+(ready===1?' pronta':' pronte'):'')],[soon,'da usare presto'],[prod, prod===1?'prodotto':'prodotti']].map(([n,l])=>h('div',{}, h('b',{}, wait?'…':n), h('span',{}, l))));
   const al = alerts(), box = splash.querySelector('#sp-al'); if (box){ box.hidden = !al.length || wait; box.replaceChildren(h('span',{class:'aic'}, icon('bell','sm')), h('span',{}, h('b',{},'Da usare presto: '), al.slice(0,3).map(i=>i.leftover?i.name.replace(/^Avanzi · /,'avanzi di '):i.name).join(', ')+(al.length>3?' e altri '+(al.length-3):''))); }
 }
-function hideSplash(){ if (!splash) return; const s = splash; splash = null; s.classList.add('out'); setTimeout(()=>s.remove(), 470); }
+function hideSplash(){ document.documentElement.classList.remove('splash-on'); if (!splash) return; const s = splash; splash = null; s.classList.add('out'); setTimeout(()=>s.remove(), 470); }
 
 let tt; function toast(t){ const r=document.getElementById('toastRoot'); r.replaceChildren(h('div',{class:'toast', role:'status'}, t)); clearTimeout(tt); tt=setTimeout(()=>r.replaceChildren(),2600); }
 
