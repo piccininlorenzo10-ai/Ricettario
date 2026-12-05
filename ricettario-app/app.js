@@ -2028,6 +2028,19 @@ function openCollections(id){
 /* ---------- v1.8 Scorte: menu "+" e Foglio per il controllo dispensa ---------- */
 const SHEET_COLS = ['Prodotto','Marca','Codice a barre','Quantità per confezione','Unità','Confezioni','Dove','Scadenza','Scorta minima'];
 const SHEET_EXAMPLES = [['Esempio: Farina 00','Marca a piacere','8001234567890','1000','g','2','Dispensa','31/12/2027','1000'],['Esempio: Latte','','','1000','ml','1','Frigo','15/12/2026','']];
+async function readTextSmart(file){
+  const buf = await file.arrayBuffer();
+  try { return new TextDecoder('utf-8', {fatal:true}).decode(buf); } catch(e){}
+  try { return new TextDecoder('windows-1252').decode(buf); } catch(e){ return new TextDecoder().decode(buf); }
+}
+async function prepPhoto(file, max){
+  max = max || 1600; let src = null, w = 0, h2 = 0;
+  try { if (window.createImageBitmap){ src = await createImageBitmap(file, {imageOrientation:'from-image'}); w = src.width; h2 = src.height; } } catch(e){ src = null; }
+  if (!src){ try { const li = await loadImg(file); src = li.im; w = src.naturalWidth; h2 = src.naturalHeight; setTimeout(()=>URL.revokeObjectURL(li.url), 5000); } catch(e){ throw new Error('foto'); } }
+  const k = Math.min(1, max/Math.max(w, h2)); const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w*k)); c.height = Math.max(1, Math.round(h2*k));
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); if (src.close) try { src.close(); } catch(e){}
+  const blob = await new Promise(res=>c.toBlob(b=>res(b), 'image/jpeg', .86)); if (!blob) throw new Error('foto'); return blob;
+}
 function parseCSV(text){
   text = String(text||'').replace(/^﻿/, '');
   const first = text.split(/\r?\n/).find(l=>l.trim()) || '';
@@ -2057,6 +2070,9 @@ function parseDateIT(s){
 function sheetRowsFromTable(rows){
   if (!rows.length) return [];
   const key = s => norm(s).replace(/[^a-z]/g,'');
+  let hi = rows.slice(0,12).findIndex(r=>r.some(c=>/^(prodotto|nome|ingrediente)/.test(key(c))));
+  if (hi < 0) return null;
+  rows = rows.slice(hi);
   const head = rows[0].map(key);
   const col = (...names) => head.findIndex(h=>names.some(n=>h.startsWith(n)));
   const ix = {name:col('prodotto','nome','ingrediente'), brand:col('marca'), code:col('codice','barcode','ean'), qty:col('quantitaperconf','quantit','contenuto','grammatura','peso'), unit:col('unit','um'), packs:col('confezioni','conf','pezzi','numero'), place:col('dove','luogo','posto'), exp:col('scadenza'), min:col('scortaminima','minimo','min')};
@@ -2113,7 +2129,7 @@ async function askSheet(files){
   const prompt = 'Le foto mostrano un "foglio per il controllo della dispensa" compilato a mano o stampato da un\'app italiana: una tabella con colonne Prodotto, Marca, Codice a barre, Quantità per confezione, Unità, Confezioni, Dove, Scadenza (gg/mm/aaaa), Scorta minima.\n' +
     'Leggi ogni riga compilata e rispondi SOLO con JSON: {"items":[{"name":"","brand":"","code":"solo cifre del codice a barre o stringa vuota","qty":numero (contenuto di UNA confezione, in g/ml/pz; converti kg e l),"unit":"g"|"ml"|"pz","packs":numero di confezioni (minimo 1),"place":"Dispensa"|"Frigo"|"Freezer","expiry":"AAAA-MM-GG o stringa vuota","min":numero o 0}]}.\n' +
     'Salta le righe vuote e quelle che iniziano con "Esempio". Non inventare quello che non leggi.';
-  const imgs = []; for (const f of files.slice(0, Math.max(1, sampleMaxImages||1))) imgs.push(await shrink(f, 2000));
+  const imgs = []; for (const f of files.slice(0, Math.max(1, sampleMaxImages||1))) imgs.push(await prepPhoto(f, 2000));
   return await sample.json(prompt, {images:imgs, modelTier:'default'});
 }
 function sheetPrintHTML(rows){
@@ -2159,10 +2175,10 @@ function openSheetImport(initial, onDone){
       let rows = [];
       if (xl.length){ let t; try { t = await readXLSX(xl[0]); } catch(e){ return fail('Non riesco ad aprire questo file Excel. Salvalo di nuovo come .xlsx o come CSV e riprova.'); }
         const r = sheetRowsFromTable(t); if (r===null) return fail('Non trovo la colonna "Prodotto": usa il foglio che scarichi da qui, senza cambiare le intestazioni.'); rows = r; st.fname = xl[0].name; }
-      else if (txt.length){ const t = await txt[0].text(); const r = sheetRowsFromTable(parseCSV(t)); if (r===null) return fail('Non trovo la colonna "Prodotto": usa il foglio che scarichi da qui, senza cambiare le intestazioni.'); rows = r; st.fname = txt[0].name; }
+      else if (txt.length){ const t = await readTextSmart(txt[0]); const r = sheetRowsFromTable(parseCSV(t)); if (r===null) return fail('Non trovo la colonna "Prodotto": usa il foglio che scarichi da qui, senza cambiare le intestazioni.'); rows = r; st.fname = txt[0].name; }
       else if (imgs.length){
         const mock = window.__mockSheetAI;
-        if (!mock && !canAsk()){ const small = await shrink(imgs[0], 1400); const url = URL.createObjectURL(small); openSheetTable(url); toast('AI spenta: trascrivi guardando la foto'); return; }
+        if (!mock && !canAsk()){ let small; try { small = await prepPhoto(imgs[0], 1600); } catch(e){ return fail('Non riesco ad aprire questa foto (il formato potrebbe essere HEIC). Scattala di nuovo con la fotocamera del telefono o salvala come JPG.'); } const url = URL.createObjectURL(small); openSheetTable(url); toast('AI spenta: trascrivi guardando la foto'); return; }
         if (!mock && !sampleImages) return fail('L\'AI collegata non riesce a leggere le foto. Compila la tabella nell\'app o carica il file digitale.');
         const max = mock ? 3 : Math.max(1, sampleMaxImages||1);
         const r = await (mock || askSheet)(imgs.slice(0, max)); const list = Array.isArray(r&&r.items) ? r.items : [];
@@ -2170,7 +2186,7 @@ function openSheetImport(initial, onDone){
         st.fname = imgs.length>max ? 'foto (lette '+max+' su '+imgs.length+')' : 'foto';
       }
       st.rows = rows; st.phase = rows.length ? 'ready' : 'empty';
-    } catch(e){ return fail(typeof askErr==='function' ? askErr(e) : 'Non sono riuscito a leggere il file'); }
+    } catch(e){ return fail(e && e.message==='foto' ? 'Non riesco ad aprire questa foto (il formato potrebbe essere HEIC). Scattala di nuovo con la fotocamera del telefono o salvala come JPG.' : (typeof askErr==='function' ? askErr(e) : 'Non sono riuscito a leggere il file')); }
     drawSheet();
   };
   const addAll = () => {
@@ -2209,7 +2225,7 @@ function openSheetImport(initial, onDone){
           bigBtn('fg-img','photo','Scegli una foto dalla galleria','Anche più foto, una per pagina')),
         !canAsk() ? h('p',{class:'sec-f'}, 'Le foto vengono lette dall\'Assistente AI gratuito, che su questo dispositivo è spento: accendilo in Statistiche → Assistente AI. Senza AI, se scegli una foto te la mostro sopra la tabella così la trascrivi a mano. Il file Excel o CSV funziona sempre.') : h('p',{class:'sec-f'}, 'Foto: scrivi in stampatello e inquadra tutto il foglio, con buona luce e senza ombre.'));
     }
-    if (st.phase==='reading') out.push(h('div',{class:'status'}, h('span',{class:'spin'}), 'Leggo il foglio…'));
+    if (st.phase==='reading') out.push(h('div',{class:'status'}, h('span',{class:'spin'}), 'Preparo il file e lo leggo…'));
     if (st.phase==='ready'){
       const on = st.rows.filter(r=>r.on).length;
       out.push(h('div',{class:'rmeta'}, h('span',{}, st.rows.length+(st.rows.length===1?' prodotto':' prodotti')), st.fname?h('span',{},st.fname):null, h('span',{}, st.rows.filter(r=>r.code).length+' con codice a barre')));
@@ -2259,34 +2275,51 @@ function openPantryChooser(){
 const FG_KEY = 'rd-foglio';
 const fgBlank = () => ({name:'',brand:'',code:'',qty:'',unit:'g',packs:'1',place:'Dispensa',exp:'',min:''});
 function fgLoad(){ try { const r = JSON.parse(LSX.get(FG_KEY)||'null'); if (Array.isArray(r) && r.length) return r.map(x=>({...fgBlank(), ...x})); } catch(e){} return Array.from({length:6}, fgBlank); }
+function openFgViewer(url){
+  const old = document.getElementById('fgViewer'); if (old) old.remove();
+  const v = h('div',{id:'fgViewer', class:'fgviewer', role:'dialog', 'aria-label':'Foto del foglio'},
+    h('div',{class:'fgv-bar'}, h('span',{}, 'Scorri la foto con il dito'), h('button',{class:'btn sm', onclick:()=>v.remove()}, 'Chiudi')),
+    h('div',{class:'fgv-scroll'}, h('img',{src:url, alt:'Foto del foglio', class:'fgv-img', 'data-z':'2'})),
+    h('div',{class:'fgv-zoom'}, h('button',{class:'btn sm', 'aria-label':'Rimpicciolisci', onclick:()=>zoom(-1)}, '−'), h('button',{class:'btn sm', 'aria-label':'Ingrandisci', onclick:()=>zoom(1)}, '+')));
+  const zoom = d => { const im = v.querySelector('img'); const z = Math.max(1, Math.min(5, (+im.dataset.z||2) + d)); im.dataset.z = z; im.style.width = (z*100)+'%'; };
+  document.body.append(v); zoom(0);
+}
 function openSheetTable(photoUrl){
-  const rows = fgLoad(); let big = false;
+  const rows = fgLoad();
+  let view = LSX.get('rd-fg-view'); if (view!=='cards' && view!=='table') view = innerWidth < 700 ? 'cards' : 'table';
   const save = () => { try { LSX.set(FG_KEY, rows.some(r=>r.name||r.code||r.qty) ? JSON.stringify(rows) : null); } catch(e){} };
   const filled = () => rows.filter(r=>String(r.name).trim());
+  const upd = () => { const c = document.getElementById('fg-cnt'); if (c) c.textContent = String(filled().length); };
+  const UN = ['g','kg','ml','l','pz'];
   openSheet({live:false, kind:'foglio-tab', title:'Tabella dispensa', build(){
-    const cell = (r, k, attrs) => h('td',{}, h('input',{...attrs, 'aria-label':attrs['aria-label'], value:r[k], oninput:e=>{ r[k] = e.target.value; save(); const c = document.getElementById('fg-cnt'); if (c) c.textContent = String(filled().length); }}));
-    const sel = (r, k, opts, lab) => h('td',{}, h('select',{'aria-label':lab, onchange:e=>{ r[k]=e.target.value; save(); }}, opts.map(o=>h('option',{value:o, selected:r[k]===o}, o))));
+    const L = (r,i) => ({
+      name:['Prodotto', {type:'text', placeholder:i===0?'Es. Farina 00':''}], brand:['Marca',{type:'text'}], code:['Codice a barre',{type:'text', inputmode:'numeric', placeholder:'13 cifre'}],
+      qty:['Quantità per confezione',{type:'number', inputmode:'decimal', min:'0', step:'any'}], packs:['Confezioni',{type:'number', inputmode:'numeric', min:'0', step:'1'}],
+      exp:['Scadenza',{type:'date'}], min:['Scorta minima',{type:'number', inputmode:'decimal', min:'0', step:'any'}] });
+    const inp = (r,i,k) => { const [lab, a] = L(r,i)[k]; return h('input',{...a, 'aria-label':lab+' riga '+(i+1), value:r[k], oninput:e=>{ r[k]=e.target.value; save(); upd(); }}); };
+    const sel = (r,i,k,opts,lab) => h('select',{'aria-label':lab+' riga '+(i+1), onchange:e=>{ r[k]=e.target.value; save(); }}, opts.map(o=>h('option',{value:o, selected:r[k]===o}, o)));
+    const rm = i => ()=>{ rows.splice(i,1); if (!rows.length) rows.push(fgBlank()); save(); drawSheet(); };
+    const table = h('div',{class:'tbl-wrap', role:'region', 'aria-label':'Tabella dei prodotti', tabindex:'0'},
+      h('table',{class:'fgtab'}, h('thead',{}, h('tr',{}, ['N.','Prodotto','Marca','Codice a barre','Quantità per conf.','Unità','Conf.','Dove','Scadenza','Scorta min.',''].map(x=>h('th',{scope:'col'}, x)))),
+        h('tbody',{}, rows.map((r,i)=>h('tr',{}, h('td',{class:'n'}, String(i+1)), h('td',{}, inp(r,i,'name')), h('td',{}, inp(r,i,'brand')), h('td',{}, inp(r,i,'code')), h('td',{}, inp(r,i,'qty')),
+          h('td',{}, sel(r,i,'unit',UN,'Unità')), h('td',{}, inp(r,i,'packs')), h('td',{}, sel(r,i,'place',placesList(),'Dove')), h('td',{}, inp(r,i,'exp')), h('td',{}, inp(r,i,'min')),
+          h('td',{}, h('button',{class:'del', 'aria-label':'Togli la riga '+(i+1), onclick:rm(i)}, icon('x'))))))));
+    const fld = (lab, el, cls) => h('label',{class:'fgf '+(cls||'')}, h('span',{}, lab), el);
+    const cards = h('div',{class:'fgcards'}, rows.map((r,i)=>h('div',{class:'fgcard'},
+      h('div',{class:'fgc-h'}, h('b',{}, 'Prodotto '+(i+1)), h('button',{class:'del', 'aria-label':'Togli la riga '+(i+1), onclick:rm(i)}, icon('x'))),
+      h('div',{class:'fgc-g'},
+        fld('Prodotto', inp(r,i,'name'), 'w2'), fld('Marca', inp(r,i,'brand'), 'w2'), fld('Codice a barre', inp(r,i,'code'), 'w2'),
+        fld('Quantità per confezione', inp(r,i,'qty')), fld('Unità', sel(r,i,'unit',UN,'Unità')),
+        fld('Confezioni', inp(r,i,'packs')), fld('Dove', sel(r,i,'place',placesList(),'Dove')),
+        fld('Scadenza', inp(r,i,'exp')), fld('Scorta minima', inp(r,i,'min'))))));
     return [ navbar('Tabella dispensa', lnk('Indietro', openSheetHub)),
       h('div',{class:'sh-title'}, h('h2',{}, 'Compila la tabella'), h('div',{class:'rmeta'}, h('span',{}, 'Si salva da sola: puoi chiudere e riprendere dopo'), h('span',{}, 'Righe compilate: ', h('b',{id:'fg-cnt'}, String(filled().length))))),
-      photoUrl ? h('div',{class:'fgphoto'}, h('img',{src:photoUrl, alt:'Foto del foglio da trascrivere', class:big?'big':'', onclick:e=>{ big=!big; e.target.classList.toggle('big', big); }}), h('p',{class:'sec-f'}, 'Tocca la foto per ingrandirla. Scrivi i prodotti nella tabella qui sotto, poi premi Controlla e metti in dispensa.')) : null,
-      h('p',{style:'margin:0;color:var(--ink2)'}, 'Un prodotto per riga. Scorri la tabella di lato per vedere tutti i campi. Servono solo Prodotto e Quantità; il resto è facoltativo.'),
-      h('div',{class:'tbl-wrap', role:'region', 'aria-label':'Tabella dei prodotti', tabindex:'0'},
-        h('table',{class:'fgtab'}, h('thead',{}, h('tr',{}, ['N.','Prodotto','Marca','Codice a barre','Quantità per conf.','Unità','Conf.','Dove','Scadenza','Scorta min.',''].map(x=>h('th',{scope:'col'}, x)))),
-          h('tbody',{}, rows.map((r,i)=>h('tr',{},
-            h('td',{class:'n'}, String(i+1)),
-            cell(r,'name',{type:'text','aria-label':'Prodotto riga '+(i+1), placeholder:i===0?'Es. Farina 00':''}),
-            cell(r,'brand',{type:'text','aria-label':'Marca riga '+(i+1)}),
-            cell(r,'code',{type:'text', inputmode:'numeric','aria-label':'Codice a barre riga '+(i+1), placeholder:'13 cifre'}),
-            cell(r,'qty',{type:'number', inputmode:'decimal', min:'0', step:'any','aria-label':'Quantità per confezione riga '+(i+1)}),
-            sel(r,'unit',['g','kg','ml','l','pz'],'Unità riga '+(i+1)),
-            cell(r,'packs',{type:'number', inputmode:'numeric', min:'0', step:'1','aria-label':'Confezioni riga '+(i+1)}),
-            sel(r,'place',placesList(),'Dove riga '+(i+1)),
-            cell(r,'exp',{type:'date','aria-label':'Scadenza riga '+(i+1)}),
-            cell(r,'min',{type:'number', inputmode:'decimal', min:'0', step:'any','aria-label':'Scorta minima riga '+(i+1)}),
-            h('td',{}, h('button',{class:'del', 'aria-label':'Togli la riga '+(i+1), onclick:()=>{ rows.splice(i,1); if (!rows.length) rows.push(fgBlank()); save(); drawSheet(); }}, icon('x'))))))),
-      ),
-      h('div',{class:'actions'}, h('button',{class:'btn', onclick:()=>{ for (let k=0;k<5;k++) rows.push(fgBlank()); save(); drawSheet(); }}, icon('plus','sm'), 'Aggiungi 5 righe'),
-        h('button',{class:'btn plain red', onclick:()=>confirmBox('Svuotare la tabella?', 'Cancello tutto quello che hai scritto qui.', ()=>{ LSX.set(FG_KEY, null); openSheetTable(); })}, 'Svuota')),
+      photoUrl ? h('div',{class:'fgphoto'}, h('img',{src:photoUrl, alt:'Foto del foglio da trascrivere', onclick:()=>openFgViewer(photoUrl)}), h('button',{class:'btn', onclick:()=>openFgViewer(photoUrl)}, 'Apri la foto a schermo intero'), h('p',{class:'sec-f'}, 'Guarda la foto e scrivi i prodotti qui sotto, poi premi Controlla e metti in dispensa.')) : null,
+      h('div',{class:'seg mini', role:'group', 'aria-label':'Come vedere le righe', style:'align-self:start'}, h('button',{'aria-pressed':String(view==='cards'), onclick:()=>{ LSX.set('rd-fg-view','cards'); view='cards'; drawSheet(); }}, 'Schede'), h('button',{'aria-pressed':String(view==='table'), onclick:()=>{ LSX.set('rd-fg-view','table'); view='table'; drawSheet(); }}, 'Tabella')),
+      h('p',{style:'margin:0;color:var(--ink2)'}, view==='table' ? 'Un prodotto per riga. Scorri la tabella di lato per vedere tutti i campi. Servono solo Prodotto e Quantità; il resto è facoltativo.' : 'Una scheda per prodotto. Servono solo Prodotto e Quantità; il resto è facoltativo.'),
+      view==='table' ? table : cards,
+      h('div',{class:'actions'}, h('button',{class:'btn', onclick:()=>{ for (let k=0;k<(view==='cards'?3:5);k++) rows.push(fgBlank()); save(); drawSheet(); }}, icon('plus','sm'), view==='cards' ? 'Aggiungi 3 prodotti' : 'Aggiungi 5 righe'),
+        h('button',{class:'btn plain red', onclick:()=>confirmBox('Svuotare la tabella?', 'Cancello tutto quello che hai scritto qui.', ()=>{ LSX.set(FG_KEY, null); openSheetTable(photoUrl); })}, 'Svuota')),
       h('button',{class:'btn fill big', onclick:()=>{
         const list = filled(); if (!list.length){ toast('Scrivi almeno un prodotto'); return; }
         const t = [SHEET_COLS, ...list.map(r=>[r.name,r.brand,r.code,r.qty,r.unit,r.packs,r.place,r.exp,r.min])];
