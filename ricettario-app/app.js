@@ -2047,6 +2047,7 @@ function parseCSV(text){
 }
 function parseDateIT(s){
   s = String(s||'').trim(); if (!s) return '';
+  if (/^\d{5}(\.\d+)?$/.test(s) && +s>20000 && +s<90000){ const d = new Date(Math.round((+s-25569)*86400000)); return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')+'-'+String(d.getUTCDate()).padStart(2,'0'); }
   let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); let d, mo, y;
   if (m){ y=+m[1]; mo=+m[2]; d=+m[3]; }
   else { m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/); if (!m) return ''; d=+m[1]; mo=+m[2]; y=+m[3]; if (y<100) y+=2000; }
@@ -2076,11 +2077,43 @@ function sheetRowsFromTable(rows){
   }
   return out;
 }
+async function inflateRaw(u8){
+  const ds = new DecompressionStream('deflate-raw'); const w = ds.writable.getWriter(); w.write(u8); w.close();
+  return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+}
+async function readXLSX(file){
+  const buf = new Uint8Array(await file.arrayBuffer()); const dv = new DataView(buf.buffer);
+  let e = buf.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('zip');
+  const n = dv.getUint16(e+10, true); let p = dv.getUint32(e+16, true); const files = {};
+  for (let i=0;i<n;i++){
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p+10, true), csz = dv.getUint32(p+20, true), nl = dv.getUint16(p+28, true), xl = dv.getUint16(p+30, true), cl = dv.getUint16(p+32, true), off = dv.getUint32(p+42, true);
+    const name = new TextDecoder().decode(buf.subarray(p+46, p+46+nl)); files[name] = {method, csz, off}; p += 46 + nl + xl + cl;
+  }
+  const get = async name => { const f = files[name]; if (!f) return null; const lh = f.off; const start = lh + 30 + dv.getUint16(lh+26, true) + dv.getUint16(lh+28, true); const raw = buf.subarray(start, start+f.csz);
+    return new TextDecoder().decode(f.method===0 ? raw : await inflateRaw(raw)); };
+  const sheets = Object.keys(files).filter(k=>/^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort((a,b)=>parseInt(a.match(/\d+/g).pop())-parseInt(b.match(/\d+/g).pop()));
+  if (!sheets.length) throw new Error('sheet');
+  const parse = x => new DOMParser().parseFromString(x, 'application/xml');
+  const sstXml = await get('xl/sharedStrings.xml'); const sst = [];
+  if (sstXml) parse(sstXml).querySelectorAll('si').forEach(si=>{ sst.push([...si.querySelectorAll('t')].map(t=>t.textContent).join('')); });
+  const doc = parse(await get(sheets[0])); const rows = [];
+  const colIx = ref => { let c = 0; for (const ch of ref.replace(/\d+/g,'')) c = c*26 + ch.charCodeAt(0) - 64; return c - 1; };
+  doc.querySelectorAll('sheetData row').forEach(r=>{ const row = [];
+    r.querySelectorAll('c').forEach(c=>{ const ix = colIx(c.getAttribute('r')||'A1'); const t = c.getAttribute('t'); let v = '';
+      if (t==='inlineStr') v = [...c.querySelectorAll('t')].map(x=>x.textContent).join('');
+      else { const ve = c.querySelector('v'); v = ve ? ve.textContent : ''; if (t==='s') v = sst[+v] || ''; }
+      row[ix] = v; });
+    for (let i=0;i<row.length;i++) if (row[i]===undefined) row[i] = '';
+    if (row.some(x=>String(x).trim())) rows.push(row); });
+  return rows;
+}
 async function askSheet(files){
   const prompt = 'Le foto mostrano un "foglio per il controllo della dispensa" compilato a mano o stampato da un\'app italiana: una tabella con colonne Prodotto, Marca, Codice a barre, Quantità per confezione, Unità, Confezioni, Dove, Scadenza (gg/mm/aaaa), Scorta minima.\n' +
     'Leggi ogni riga compilata e rispondi SOLO con JSON: {"items":[{"name":"","brand":"","code":"solo cifre del codice a barre o stringa vuota","qty":numero (contenuto di UNA confezione, in g/ml/pz; converti kg e l),"unit":"g"|"ml"|"pz","packs":numero di confezioni (minimo 1),"place":"Dispensa"|"Frigo"|"Freezer","expiry":"AAAA-MM-GG o stringa vuota","min":numero o 0}]}.\n' +
     'Salta le righe vuote e quelle che iniziano con "Esempio". Non inventare quello che non leggi.';
-  const imgs = []; for (const f of files.slice(0,3)) imgs.push(await shrink(f, 1800));
+  const imgs = []; for (const f of files.slice(0, Math.max(1, sampleMaxImages||1))) imgs.push(await shrink(f, 2000));
   return await sample.json(prompt, {images:imgs, modelTier:'default'});
 }
 function sheetPrintHTML(rows){
@@ -2114,22 +2147,30 @@ function downloadSheetCSV(){
 }
 function openSheetImport(initial, onDone){
   const st = {phase:initial&&initial.length?'ready':'pick', rows:initial||[], err:'', fname:''};
+  const fail = msg => { st.phase = 'error'; st.err = msg; drawSheet(); };
   const fromFiles = async files => {
     if (!files.length) return;
-    const imgs = files.filter(f=>/^image\//.test(f.type)), txt = files.filter(f=>!/^image\//.test(f.type));
+    const isImg = f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name||'');
+    const isXl = f => /\.xlsx$/i.test(f.name||'') || /spreadsheetml/.test(f.type||'');
+    const imgs = files.filter(isImg), xl = files.filter(isXl), txt = files.filter(f=>!isImg(f) && !isXl(f));
+    if (!imgs.length && !xl.length && txt.length && /\.(xls|numbers|ods|pdf|docx?)$/i.test(txt[0].name||'')) return fail('Questo tipo di file non lo leggo ancora. Salva il foglio come "CSV" o come "Excel (.xlsx)" oppure scattagli una foto.');
     st.phase = 'reading'; drawSheet();
     try {
       let rows = [];
-      if (txt.length){ const t = await txt[0].text(); const r = sheetRowsFromTable(parseCSV(t)); if (r===null){ st.phase='error'; st.err='Non trovo la colonna "Prodotto": usa il foglio che scarichi da qui, senza cambiare le intestazioni.'; drawSheet(); return; } rows = r; st.fname = txt[0].name; }
+      if (xl.length){ let t; try { t = await readXLSX(xl[0]); } catch(e){ return fail('Non riesco ad aprire questo file Excel. Salvalo di nuovo come .xlsx o come CSV e riprova.'); }
+        const r = sheetRowsFromTable(t); if (r===null) return fail('Non trovo la colonna "Prodotto": usa il foglio che scarichi da qui, senza cambiare le intestazioni.'); rows = r; st.fname = xl[0].name; }
+      else if (txt.length){ const t = await txt[0].text(); const r = sheetRowsFromTable(parseCSV(t)); if (r===null) return fail('Non trovo la colonna "Prodotto": usa il foglio che scarichi da qui, senza cambiare le intestazioni.'); rows = r; st.fname = txt[0].name; }
       else if (imgs.length){
-        if (!canAsk()){ st.phase='error'; st.err='Per leggere la foto serve l\'Assistente AI (gratis): attivalo in Statistiche. Oppure carica il foglio digitale (.csv).'; drawSheet(); return; }
-        const r = await askSheet(imgs); const idx = itemIndex(); const list = Array.isArray(r&&r.items) ? r.items : [];
-        const header = [SHEET_COLS]; 
-        rows = sheetRowsFromTable([SHEET_COLS, ...list.filter(x=>x&&String(x.name||'').trim()).slice(0,120).map(x=>[x.name,x.brand||'',x.code||'',x.qty||'',x.unit||'',x.packs||1,x.place||'',x.expiry||'',x.min||''])]) || [];
-        st.fname = 'foto';
+        const mock = window.__mockSheetAI;
+        if (!mock && !canAsk()) return fail('Per leggere la foto serve l\'Assistente AI (gratis): attivalo in Statistiche → Assistente AI. Intanto puoi compilare la tabella nell\'app o caricare il file digitale.');
+        if (!mock && !sampleImages) return fail('L\'AI collegata non riesce a leggere le foto. Compila la tabella nell\'app o carica il file digitale.');
+        const max = mock ? 3 : Math.max(1, sampleMaxImages||1);
+        const r = await (mock || askSheet)(imgs.slice(0, max)); const list = Array.isArray(r&&r.items) ? r.items : [];
+        rows = sheetRowsFromTable([SHEET_COLS, ...list.filter(x=>x&&String(x.name||'').trim()).slice(0,150).map(x=>[x.name,x.brand||'',x.code||'',x.qty||'',x.unit||'',x.packs||1,x.place||'',x.expiry||'',x.min||''])]) || [];
+        st.fname = imgs.length>max ? 'foto (lette '+max+' su '+imgs.length+')' : 'foto';
       }
       st.rows = rows; st.phase = rows.length ? 'ready' : 'empty';
-    } catch(e){ st.phase='error'; st.err = typeof askErr==='function' ? askErr(e) : 'Non sono riuscito a leggere il file'; }
+    } catch(e){ return fail(typeof askErr==='function' ? askErr(e) : 'Non sono riuscito a leggere il file'); }
     drawSheet();
   };
   const addAll = () => {
@@ -2154,12 +2195,19 @@ function openSheetImport(initial, onDone){
   };
   openSheet({live:false, kind:'foglio-import', title:'Carica foglio', build(){
     const out = [ navbar('Carica il foglio', lnk('Annulla', closeSheet)), h('div',{class:'sh-title'}, h('h2',{},'Carica il foglio compilato')) ];
-    const file = h('input',{type:'file', accept:'.csv,.tsv,.txt,text/csv,text/plain,image/*', multiple:true, hidden:true, id:'fg-file', onchange:e=>{ const f=[...(e.target.files||[])]; e.target.value=''; fromFiles(f); }});
+    const pick = (id, accept, extra, cb) => h('input',{type:'file', accept, ...extra, hidden:true, id, onchange:e=>{ const f=[...(e.target.files||[])]; e.target.value=''; cb(f); }});
+    const bigBtn = (id, ic, t, sub, cls) => h('button',{class:'cell chooser '+(cls||''), onclick:()=>document.getElementById(id).click()}, h('span',{class:'fic'}, icon(ic)), h('span',{class:'grow'}, h('span',{class:'t'}, t), h('span',{class:'s'}, sub)), icon('chev','sm'));
     if (st.phase==='pick' || st.phase==='empty' || st.phase==='error'){
-      out.push(h('p',{style:'margin:0;color:var(--ink2)'}, 'Scegli il foglio digitale che hai compilato (file .csv) oppure una foto del foglio stampato: ti faccio controllare tutto prima di metterlo in dispensa.'));
+      out.push(h('p',{style:'margin:0;color:var(--ink2)'}, 'Scegli come caricare il foglio compilato. Prima di mettere tutto in dispensa ti faccio controllare l\'elenco.'));
       if (st.phase==='empty') out.push(h('div',{class:'note warn',style:'margin:0'}, h('span',{},'Non ho trovato righe compilate. Controlla che i prodotti siano scritti sotto la colonna "Prodotto".')));
       if (st.phase==='error') out.push(h('div',{class:'note warn',style:'margin:0'}, h('span',{}, st.err)));
-      out.push(file, h('button',{class:'btn fill big', onclick:()=>document.getElementById('fg-file').click()}, icon('plus','sm'), 'Scegli il file o la foto'));
+      out.push(pick('fg-file', '.csv,.tsv,.txt,.xlsx,text/csv,text/plain,text/tab-separated-values,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/octet-stream', {}, fromFiles),
+        pick('fg-cam', 'image/*', {capture:'environment'}, fromFiles), pick('fg-img', 'image/*', {multiple:true}, fromFiles),
+        h('div',{class:'group'},
+          bigBtn('fg-file','doc','File compilato','Excel (.xlsx) o CSV: lo scarichi da qui, lo riempi e lo carichi'),
+          bigBtn('fg-cam','photo','Scatta una foto al foglio','Per il foglio stampato e scritto a mano'),
+          bigBtn('fg-img','photo','Scegli una foto dalla galleria','Anche più foto, una per pagina')),
+        !canAsk() ? h('p',{class:'sec-f'}, 'Le foto vengono lette dall\'Assistente AI gratuito, che al momento è spento: accendilo in Statistiche → Assistente AI. Il file Excel o CSV funziona sempre.') : h('p',{class:'sec-f'}, 'Foto: scrivi in stampatello e inquadra tutto il foglio, con buona luce e senza ombre.'));
     }
     if (st.phase==='reading') out.push(h('div',{class:'status'}, h('span',{class:'spin'}), 'Leggo il foglio…'));
     if (st.phase==='ready'){
