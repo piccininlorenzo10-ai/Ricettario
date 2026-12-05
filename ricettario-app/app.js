@@ -2223,6 +2223,7 @@ function openSheetImport(initial, onDone){
           bigBtn('fg-file','doc','File compilato','Excel (.xlsx) o CSV: lo scarichi da qui, lo riempi e lo carichi'),
           bigBtn('fg-cam','photo','Scatta una foto al foglio','Per il foglio stampato e scritto a mano'),
           bigBtn('fg-img','photo','Scegli una foto dalla galleria','Anche più foto, una per pagina')),
+        !canAsk() ? h('div',{class:'note warn',style:'margin:0'}, h('span',{}, 'Per far leggere la foto all\'app serve l\'Assistente AI gratuito: su questo dispositivo è spento.'), h('button',{class:'btn sm', onclick:openAISettings}, 'Accendi l\'AI')) : null,
         !canAsk() ? h('p',{class:'sec-f'}, 'Le foto vengono lette dall\'Assistente AI gratuito, che su questo dispositivo è spento: accendilo in Statistiche → Assistente AI. Senza AI, se scegli una foto te la mostro sopra la tabella così la trascrivi a mano. Il file Excel o CSV funziona sempre.') : h('p',{class:'sec-f'}, 'Foto: scrivi in stampatello e inquadra tutto il foglio, con buona luce e senza ombre.'));
     }
     if (st.phase==='reading') out.push(h('div',{class:'status'}, h('span',{class:'spin'}), 'Preparo il file e lo leggo…'));
@@ -2314,7 +2315,7 @@ function openSheetTable(photoUrl){
         fld('Scadenza', inp(r,i,'exp')), fld('Scorta minima', inp(r,i,'min'))))));
     return [ navbar('Tabella dispensa', lnk('Indietro', openSheetHub)),
       h('div',{class:'sh-title'}, h('h2',{}, 'Compila la tabella'), h('div',{class:'rmeta'}, h('span',{}, 'Si salva da sola: puoi chiudere e riprendere dopo'), h('span',{}, 'Righe compilate: ', h('b',{id:'fg-cnt'}, String(filled().length))))),
-      photoUrl ? h('div',{class:'fgphoto'}, h('img',{src:photoUrl, alt:'Foto del foglio da trascrivere', onclick:()=>openFgViewer(photoUrl)}), h('button',{class:'btn', onclick:()=>openFgViewer(photoUrl)}, 'Apri la foto a schermo intero'), h('p',{class:'sec-f'}, 'Guarda la foto e scrivi i prodotti qui sotto, poi premi Controlla e metti in dispensa.')) : null,
+      photoUrl ? h('div',{class:'fgphoto'}, h('img',{src:photoUrl, alt:'Foto del foglio da trascrivere', onclick:()=>openFgViewer(photoUrl)}), h('button',{class:'btn', onclick:()=>openFgViewer(photoUrl)}, 'Apri la foto a schermo intero'), canAsk() ? null : h('div',{class:'note warn',style:'margin:0'}, h('span',{}, 'Per compilare da solo dalla foto serve l\'Assistente AI gratuito, che ora è spento.'), h('button',{class:'btn sm', onclick:openAISettings}, 'Accendi l\'AI')), h('p',{class:'sec-f'}, 'Oppure guarda la foto e scrivi i prodotti qui sotto, poi premi Controlla e metti in dispensa.')) : null,
       h('div',{class:'seg mini', role:'group', 'aria-label':'Come vedere le righe', style:'align-self:start'}, h('button',{'aria-pressed':String(view==='cards'), onclick:()=>{ LSX.set('rd-fg-view','cards'); view='cards'; drawSheet(); }}, 'Schede'), h('button',{'aria-pressed':String(view==='table'), onclick:()=>{ LSX.set('rd-fg-view','table'); view='table'; drawSheet(); }}, 'Tabella')),
       h('p',{style:'margin:0;color:var(--ink2)'}, view==='table' ? 'Un prodotto per riga. Scorri la tabella di lato per vedere tutti i campi. Servono solo Prodotto e Quantità; il resto è facoltativo.' : 'Una scheda per prodotto. Servono solo Prodotto e Quantità; il resto è facoltativo.'),
       view==='table' ? table : cards,
