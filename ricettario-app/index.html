@@ -1239,6 +1239,14 @@ html.splash-on .tabbar,html.splash-on main,html.splash-on .fab,html.splash-on #t
 .fgcard .del{min-width:44px;min-height:44px}
 .fgcard .del,.fgtab .del{background:transparent;border:1px solid var(--line);color:var(--ink2);border-radius:var(--r-m);display:grid;place-items:center}
 .fgcard .del svg,.fgtab .del svg{width:18px;height:18px}
+
+/* modalità cucina / supermercato: sfondo pieno (--sky è "none" nel design system) */
+.cook{background:var(--bg)}
+.cook .top,.cook .mid,.cook .bottom{max-width:760px;margin-inline:auto;width:100%}
+.cook .top{padding-block:4px}
+.cook .btn.sm{min-height:44px;min-width:44px}
+.cook .mid{align-content:start;padding-top:clamp(16px,8vh,72px)}
+@media (min-width:900px){ .cook .mid{gap:26px} .cook .bottom .btn.big{min-height:56px} }
 </style>
 </body>
 </html>
